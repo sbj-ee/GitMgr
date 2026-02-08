@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(find:*)",
+      "Bash(git init:*)",
+      "Bash(git add:*)",
+      "Bash(source:*)",
+      "Bash(python:*)",
+      "Bash(python -m pytest:*)"
+    ]
+  }
+}

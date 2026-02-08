@@ -1,0 +1,1520 @@
+"""Main application window."""
+
+import os
+from typing import Optional
+
+import pygit2
+from loguru import logger
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Slot
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenuBar,
+    QMessageBox,
+    QSplitter,
+    QStackedWidget,
+    QStatusBar,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from gitmgr.constants import (
+    APP_DISPLAY_NAME,
+    CENTER_PANEL_MIN_WIDTH,
+    RIGHT_PANEL_MIN_WIDTH,
+    SIDEBAR_DEFAULT_WIDTH,
+    SIDEBAR_MIN_WIDTH,
+    STATUS_DEBOUNCE_MS,
+)
+from gitmgr.core.blame_engine import BlameEngine
+from gitmgr.core.commit_ops import CommitEngine
+from gitmgr.core.datatypes import CommitInfo, FileEntry
+from gitmgr.core.diff_engine import DiffEngine
+from gitmgr.core.merge_ops import MergeEngine
+from gitmgr.core.repository import GitRepository
+from gitmgr.core.stash_ops import StashEngine
+from gitmgr.core.staging import StagingEngine
+from gitmgr.core.tag_ops import TagEngine
+from gitmgr.views.blame_view import BlameView
+from gitmgr.views.command_palette import CommandPalette, PaletteCommand
+from gitmgr.views.conflict_view import ConflictView
+from gitmgr.views.commit_detail import CommitDetailView
+from gitmgr.views.commit_panel import CommitPanel
+from gitmgr.views.diff_viewer import DiffViewer
+from gitmgr.views.image_diff_view import ImageDiffView, is_image_path
+from gitmgr.views.history_view import HistoryView
+from gitmgr.views.rebase_view import RebaseView
+from gitmgr.views.reflog_view import ReflogView
+from gitmgr.views.sidebar import Sidebar
+from gitmgr.views.working_copy_view import WorkingCopyView
+from gitmgr.views.progress_dialog import ProgressDialog
+from gitmgr.workers.diff_worker import DiffWorker
+from gitmgr.workers.fetch_worker import FetchWorker
+from gitmgr.workers.log_worker import LogWorker
+from gitmgr.workers.pull_worker import PullWorker
+from gitmgr.workers.push_worker import PushWorker
+from gitmgr.workers.status_worker import StatusWorker
+
+
+class MainWindow(QMainWindow):
+    """Main application window with sidebar, center panel, and detail panel."""
+
+    def __init__(self):
+        super().__init__()
+        self._repo_path: Optional[str] = None
+        self._repo: Optional[GitRepository] = None
+        self._settings = QSettings()
+
+        # Debounce timer for auto-refresh
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(STATUS_DEBOUNCE_MS)
+        self._refresh_timer.timeout.connect(self._refresh_status)
+
+        self._setup_ui()
+        self._setup_menus()
+        self._setup_toolbar()
+        self._setup_statusbar()
+        self._setup_command_palette()
+        self._restore_geometry()
+        self._sync_theme_menu()
+
+        logger.info("MainWindow initialized")
+
+    def _setup_ui(self):
+        """Build the main layout with three-panel splitter."""
+        self.setWindowTitle(APP_DISPLAY_NAME)
+        self.setMinimumSize(QSize(900, 600))
+
+        # Central widget with horizontal splitter
+        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # Left: Sidebar with branches, tags, stashes, remotes
+        self._sidebar = Sidebar()
+        self._sidebar.setMinimumWidth(SIDEBAR_MIN_WIDTH)
+        self._sidebar.working_copy_clicked.connect(
+            lambda: self._center_stack.setCurrentIndex(0)
+        )
+        self._sidebar.history_clicked.connect(
+            lambda: self._center_stack.setCurrentIndex(1)
+        )
+        self._sidebar.branch_checkout_requested.connect(self._on_checkout_branch)
+        self._sidebar.branch_delete_requested.connect(self._on_delete_branch)
+        self._sidebar.branch_merge_requested.connect(self._on_merge_branch)
+        self._sidebar.tag_delete_requested.connect(self._on_delete_tag)
+        self._sidebar.stash_apply_requested.connect(self._on_stash_apply)
+        self._sidebar.stash_pop_requested.connect(self._on_stash_pop)
+        self._sidebar.stash_drop_requested.connect(self._on_stash_drop)
+        self._sidebar.submodule_update_requested.connect(
+            self._on_submodule_update
+        )
+
+        # Center: Working copy + commit panel in a vertical splitter
+        center_widget = QWidget()
+        center_layout = QVBoxLayout(center_widget)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+
+        self._center_stack = QStackedWidget()
+
+        # Working copy view (page 0)
+        self._working_copy = WorkingCopyView()
+        self._working_copy.file_selected.connect(self._on_file_selected)
+        self._working_copy.stage_file_requested.connect(self._on_stage_file)
+        self._working_copy.unstage_file_requested.connect(self._on_unstage_file)
+        self._working_copy.stage_all_requested.connect(self._on_stage_all)
+        self._working_copy.unstage_all_requested.connect(self._on_unstage_all)
+        self._working_copy.discard_file_requested.connect(self._on_discard_file)
+        self._working_copy.blame_requested.connect(self._show_blame)
+        self._working_copy.file_history_requested.connect(self._on_file_history)
+        self._center_stack.addWidget(self._working_copy)
+
+        # History view (page 1)
+        self._history_view = HistoryView()
+        self._history_view.commit_selected.connect(self._on_commit_selected)
+        self._history_view.cherry_pick_requested.connect(self._on_cherry_pick)
+        self._center_stack.addWidget(self._history_view)
+
+        # Conflict view (page 2)
+        self._conflict_view = ConflictView()
+        self._conflict_view.conflict_resolved.connect(self._on_conflict_resolved)
+        self._conflict_view.merge_aborted.connect(self._on_merge_abort)
+        self._conflict_view.merge_completed.connect(self._on_merge_complete)
+        self._center_stack.addWidget(self._conflict_view)
+
+        # Reflog view (page 3)
+        self._reflog_view = ReflogView()
+        self._reflog_view.undo_requested.connect(self._on_undo_to)
+        self._center_stack.addWidget(self._reflog_view)
+
+        # Rebase view (page 4)
+        self._rebase_view = RebaseView()
+        self._rebase_view.rebase_requested.connect(self._on_execute_rebase)
+        self._rebase_view.rebase_cancelled.connect(self._on_cancel_rebase)
+        self._center_stack.addWidget(self._rebase_view)
+
+        center_layout.addWidget(self._center_stack, stretch=3)
+
+        # Commit panel at bottom of center
+        self._commit_panel = CommitPanel()
+        self._commit_panel.commit_requested.connect(self._on_commit)
+        center_layout.addWidget(self._commit_panel, stretch=1)
+
+        center_widget.setMinimumWidth(CENTER_PANEL_MIN_WIDTH)
+
+        # Right: Stacked widget (diff viewer / commit detail)
+        self._right_stack = QStackedWidget()
+        self._right_stack.setMinimumWidth(RIGHT_PANEL_MIN_WIDTH)
+
+        self._diff_viewer = DiffViewer()
+        self._diff_viewer.stage_hunk_requested.connect(self._on_stage_hunk)
+        self._diff_viewer.unstage_hunk_requested.connect(self._on_unstage_hunk)
+        self._diff_viewer.stage_lines_requested.connect(self._on_stage_lines)
+        self._diff_viewer.unstage_lines_requested.connect(self._on_unstage_lines)
+        self._right_stack.addWidget(self._diff_viewer)  # page 0
+
+        self._commit_detail = CommitDetailView()
+        self._right_stack.addWidget(self._commit_detail)  # page 1
+
+        self._blame_view = BlameView()
+        self._right_stack.addWidget(self._blame_view)  # page 2
+
+        self._image_diff_view = ImageDiffView()
+        self._right_stack.addWidget(self._image_diff_view)  # page 3
+
+        self._main_splitter.addWidget(self._sidebar)
+        self._main_splitter.addWidget(center_widget)
+        self._main_splitter.addWidget(self._right_stack)
+
+        # Set initial sizes (sidebar:center:right = 220:400:380)
+        self._main_splitter.setSizes([SIDEBAR_DEFAULT_WIDTH, 400, 380])
+
+        self.setCentralWidget(self._main_splitter)
+
+    def _setup_menus(self):
+        """Create the menu bar."""
+        menubar = self.menuBar()
+
+        # File menu
+        file_menu = menubar.addMenu("&File")
+
+        open_action = QAction("&Open Repository...", self)
+        open_action.setShortcut(QKeySequence("Ctrl+O"))
+        open_action.triggered.connect(self._on_open_repository)
+        file_menu.addAction(open_action)
+
+        self._recent_menu = file_menu.addMenu("Recent Repositories")
+        self._update_recent_repos_menu()
+
+        file_menu.addSeparator()
+
+        quit_action = QAction("&Quit", self)
+        quit_action.setShortcut(QKeySequence("Ctrl+Q"))
+        quit_action.triggered.connect(self.close)
+        file_menu.addAction(quit_action)
+
+        # Repository menu
+        repo_menu = menubar.addMenu("&Repository")
+
+        self._refresh_action = QAction("&Refresh", self)
+        self._refresh_action.setShortcut(QKeySequence("F5"))
+        self._refresh_action.setEnabled(False)
+        self._refresh_action.triggered.connect(self._refresh_status)
+        repo_menu.addAction(self._refresh_action)
+
+        search_action = QAction("&Search Commits...", self)
+        search_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        search_action.setEnabled(False)
+        search_action.triggered.connect(self._on_search)
+        repo_menu.addAction(search_action)
+        self._search_action = search_action
+
+        # Branch menu
+        branch_menu = menubar.addMenu("&Branch")
+        branch_menu.setEnabled(False)
+        self._branch_menu = branch_menu
+
+        create_tag_action = QAction("Create &Tag...", self)
+        create_tag_action.triggered.connect(self._on_create_tag)
+        branch_menu.addAction(create_tag_action)
+
+        branch_menu.addSeparator()
+
+        rebase_action = QAction("&Interactive Rebase...", self)
+        rebase_action.triggered.connect(self._on_start_rebase)
+        branch_menu.addAction(rebase_action)
+
+        # Remote menu
+        remote_menu = menubar.addMenu("Re&mote")
+        remote_menu.setEnabled(False)
+        self._remote_menu = remote_menu
+
+        # View menu
+        view_menu = menubar.addMenu("&View")
+
+        wc_action = QAction("&Working Copy", self)
+        wc_action.setShortcut(QKeySequence("Ctrl+1"))
+        wc_action.triggered.connect(lambda: self._center_stack.setCurrentIndex(0))
+        view_menu.addAction(wc_action)
+
+        history_action = QAction("&History", self)
+        history_action.setShortcut(QKeySequence("Ctrl+2"))
+        history_action.triggered.connect(lambda: self._center_stack.setCurrentIndex(1))
+        view_menu.addAction(history_action)
+
+        reflog_action = QAction("&Reflog", self)
+        reflog_action.setShortcut(QKeySequence("Ctrl+3"))
+        reflog_action.triggered.connect(self._on_show_reflog)
+        view_menu.addAction(reflog_action)
+
+        view_menu.addSeparator()
+
+        self._theme_action = QAction("Switch to &Dark Theme", self)
+        self._theme_action.triggered.connect(self._on_toggle_theme)
+        view_menu.addAction(self._theme_action)
+
+        view_menu.addSeparator()
+
+        palette_action = QAction("Command &Palette...", self)
+        palette_action.setShortcut(QKeySequence("Ctrl+Shift+P"))
+        palette_action.triggered.connect(self._show_command_palette)
+        view_menu.addAction(palette_action)
+
+        # Help menu
+        help_menu = menubar.addMenu("&Help")
+
+        about_action = QAction("&About GitMgr", self)
+        about_action.triggered.connect(self._on_about)
+        help_menu.addAction(about_action)
+
+    def _setup_toolbar(self):
+        """Create the main toolbar."""
+        toolbar = QToolBar("Main Toolbar")
+        toolbar.setMovable(False)
+        self.addToolBar(toolbar)
+
+        self._commit_action = QAction("Commit", self)
+        self._commit_action.setEnabled(False)
+        toolbar.addAction(self._commit_action)
+
+        toolbar.addSeparator()
+
+        self._pull_action = QAction("Pull", self)
+        self._pull_action.setEnabled(False)
+        self._pull_action.triggered.connect(self._on_pull)
+        toolbar.addAction(self._pull_action)
+
+        self._push_action = QAction("Push", self)
+        self._push_action.setEnabled(False)
+        self._push_action.triggered.connect(self._on_push)
+        toolbar.addAction(self._push_action)
+
+        self._fetch_action = QAction("Fetch", self)
+        self._fetch_action.setEnabled(False)
+        self._fetch_action.triggered.connect(self._on_fetch)
+        toolbar.addAction(self._fetch_action)
+
+        toolbar.addSeparator()
+
+        self._stash_action = QAction("Stash", self)
+        self._stash_action.setEnabled(False)
+        self._stash_action.triggered.connect(self._on_stash_save)
+        toolbar.addAction(self._stash_action)
+
+    def _setup_statusbar(self):
+        """Create the status bar."""
+        status = QStatusBar()
+        self.setStatusBar(status)
+
+        self._branch_label = QLabel("No repository")
+        status.addWidget(self._branch_label)
+
+        self._sync_label = QLabel("")
+        status.addPermanentWidget(self._sync_label)
+
+    def _restore_geometry(self):
+        """Restore window geometry from settings."""
+        geometry = self._settings.value("mainwindow/geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        state = self._settings.value("mainwindow/state")
+        if state:
+            self.restoreState(state)
+
+    def _setup_command_palette(self):
+        """Create the command palette and register all commands."""
+        self._palette = CommandPalette(parent=self)
+        self._palette.register_commands([
+            PaletteCommand(
+                "Open Repository", "Open a Git repository",
+                self._on_open_repository, "Ctrl+O",
+                category="File", requires_repo=False,
+            ),
+            PaletteCommand(
+                "Refresh", "Refresh file status",
+                self._refresh_status, "F5", category="Repository",
+            ),
+            PaletteCommand(
+                "Search Commits", "Search commit history",
+                self._on_search, "Ctrl+Shift+F", category="Repository",
+            ),
+            PaletteCommand(
+                "Show Working Copy", "Switch to working copy view",
+                lambda: self._center_stack.setCurrentIndex(0),
+                "Ctrl+1", category="View",
+            ),
+            PaletteCommand(
+                "Show History", "Switch to commit history view",
+                lambda: self._center_stack.setCurrentIndex(1),
+                "Ctrl+2", category="View",
+            ),
+            PaletteCommand(
+                "Commit", "Create a commit from staged changes",
+                lambda: self._commit_panel.setFocus(), "",
+                category="Repository",
+            ),
+            PaletteCommand(
+                "Stage All", "Stage all changes",
+                self._on_stage_all, "", category="Staging",
+            ),
+            PaletteCommand(
+                "Unstage All", "Unstage all staged changes",
+                self._on_unstage_all, "", category="Staging",
+            ),
+            PaletteCommand(
+                "Fetch", "Fetch from remote",
+                self._on_fetch, "", category="Remote",
+            ),
+            PaletteCommand(
+                "Pull", "Pull from remote",
+                self._on_pull, "", category="Remote",
+            ),
+            PaletteCommand(
+                "Push", "Push to remote",
+                self._on_push, "", category="Remote",
+            ),
+            PaletteCommand(
+                "Stash Changes", "Save working directory to stash",
+                self._on_stash_save, "", category="Stash",
+            ),
+            PaletteCommand(
+                "Create Tag", "Create a new tag at HEAD",
+                self._on_create_tag, "", category="Tags",
+            ),
+            PaletteCommand(
+                "Show Reflog", "View HEAD reflog with undo",
+                self._on_show_reflog, "Ctrl+3", category="View",
+            ),
+            PaletteCommand(
+                "Toggle Theme", "Switch between light and dark theme",
+                self._on_toggle_theme, "", category="View",
+                requires_repo=False,
+            ),
+        ])
+
+        # Global shortcut
+        from PySide6.QtGui import QShortcut
+        palette_shortcut = QShortcut(
+            QKeySequence("Ctrl+Shift+P"), self
+        )
+        palette_shortcut.activated.connect(self._show_command_palette)
+
+    @Slot()
+    def _show_command_palette(self):
+        """Show the command palette."""
+        self._palette.set_has_repo(self._repo_path is not None)
+        self._palette.show_palette()
+
+    def closeEvent(self, event):
+        """Save window geometry on close."""
+        self._settings.setValue("mainwindow/geometry", self.saveGeometry())
+        self._settings.setValue("mainwindow/state", self.saveState())
+        super().closeEvent(event)
+
+    # ── Repository management ────────────────────────────────────────
+
+    @Slot()
+    def _on_open_repository(self):
+        """Show file dialog to open a repository."""
+        start_dir = os.path.expanduser("~")
+        if self._repo_path:
+            start_dir = os.path.dirname(self._repo_path)
+
+        path = QFileDialog.getExistingDirectory(
+            self,
+            "Open Git Repository",
+            start_dir,
+            QFileDialog.Option.ShowDirsOnly,
+        )
+        if path:
+            self.open_repository(path)
+
+    def open_repository(self, path: str):
+        """Open a Git repository at the given path."""
+        # Walk up to find .git directory
+        check = path
+        while check != os.path.dirname(check):
+            if os.path.isdir(os.path.join(check, ".git")):
+                path = check
+                break
+            check = os.path.dirname(check)
+
+        git_dir = os.path.join(path, ".git")
+        if not os.path.isdir(git_dir):
+            QMessageBox.warning(
+                self,
+                "Not a Repository",
+                f"No Git repository found at:\n{path}",
+            )
+            return
+
+        self._repo_path = path
+        self._repo = GitRepository(path)
+        self._add_recent_repo(path)
+        self._update_window_for_repo()
+        self._refresh_status()
+        self._refresh_history()
+        self._refresh_sidebar()
+        logger.info("Opened repository: {}", path)
+
+    def _update_window_for_repo(self):
+        """Update the UI after opening a repository."""
+        if not self._repo_path or not self._repo:
+            return
+
+        repo_name = os.path.basename(self._repo_path)
+        self.setWindowTitle(f"{repo_name} - {APP_DISPLAY_NAME}")
+
+        branch = self._repo.head_branch_name or "(detached)"
+        self._branch_label.setText(f"  {branch}  |  {repo_name}")
+
+        # Enable toolbar actions
+        self._commit_action.setEnabled(True)
+        self._pull_action.setEnabled(True)
+        self._push_action.setEnabled(True)
+        self._fetch_action.setEnabled(True)
+        self._stash_action.setEnabled(True)
+        self._refresh_action.setEnabled(True)
+        self._search_action.setEnabled(True)
+        self._branch_menu.setEnabled(True)
+        self._remote_menu.setEnabled(True)
+
+        # Show working copy view
+        self._center_stack.setCurrentIndex(0)
+
+    # ── Status refresh ───────────────────────────────────────────────
+
+    @Slot()
+    def _refresh_status(self):
+        """Refresh file status from the repository."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        worker = StatusWorker(self._repo_path)
+        worker.signals.finished.connect(self._on_status_loaded)
+        worker.signals.error.connect(self._on_worker_error)
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_status_loaded(self, result: dict):
+        """Handle status refresh completion."""
+        staged = result["staged"]
+        unstaged = result["unstaged"]
+        self._working_copy.refresh(unstaged, staged)
+
+        total = len(staged) + len(unstaged)
+        if total:
+            self._sync_label.setText(f"{total} change(s)")
+        else:
+            self._sync_label.setText("Clean")
+
+    # ── File selection and diff ──────────────────────────────────────
+
+    @Slot(object)
+    def _on_file_selected(self, entry: FileEntry):
+        """Show diff for the selected file."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        worker = DiffWorker(
+            self._repo_path, entry.path, is_staged=entry.is_staged
+        )
+        worker.signals.finished.connect(self._on_diff_loaded)
+        worker.signals.error.connect(self._on_worker_error)
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_diff_loaded(self, result: dict):
+        """Handle diff computation completion."""
+        diff = result["diff"]
+        is_staged = result["is_staged"]
+
+        if diff and diff.is_binary:
+            file_path = diff.new_path or diff.old_path or ""
+            if is_image_path(file_path) and self._repo_path:
+                self._show_image_diff(file_path, is_staged)
+                return
+
+        self._right_stack.setCurrentIndex(0)  # Show diff viewer
+        if diff:
+            self._diff_viewer.display_diff(diff, is_staged=is_staged)
+        else:
+            self._diff_viewer.clear()
+
+    # ── History ──────────────────────────────────────────────────────
+
+    def _refresh_history(self):
+        """Load commit history in background."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        worker = LogWorker(self._repo_path)
+        worker.signals.finished.connect(self._on_history_loaded)
+        worker.signals.error.connect(self._on_worker_error)
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_history_loaded(self, result: dict):
+        """Handle history load completion."""
+        commits = result["commits"]
+        has_more = result["has_more"]
+        self._history_view.set_commits(commits, has_more)
+
+    @Slot(object)
+    def _on_commit_selected(self, commit: CommitInfo):
+        """Show commit detail in right panel."""
+        self._right_stack.setCurrentIndex(1)  # Show commit detail
+        self._commit_detail.display_commit(commit)
+
+    # ── Sidebar refresh ──────────────────────────────────────────────
+
+    def _refresh_sidebar(self):
+        """Refresh sidebar with current repo data."""
+        if not self._repo:
+            return
+
+        submodules = []
+        try:
+            from gitmgr.core.submodule_ops import SubmoduleEngine
+            engine = SubmoduleEngine(self._repo.pygit2_repo)
+            submodules = engine.list_submodules()
+        except Exception as exc:
+            logger.debug("Submodule listing: {}", exc)
+
+        self._sidebar.refresh(
+            branches=self._repo.list_branches(),
+            tags=self._repo.list_tags(),
+            stashes=self._repo.list_stashes(),
+            remotes=self._repo.list_remotes(),
+            head_branch=self._repo.head_branch_name,
+            submodules=submodules,
+        )
+
+    # ── Branch operations ────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_checkout_branch(self, name: str):
+        """Checkout a branch."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.checkout_branch(name)
+            self._repo = GitRepository(self._repo_path)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(f"Checked out: {name}", 3000)
+        except Exception as exc:
+            logger.error("Checkout failed: {}", exc)
+            QMessageBox.warning(self, "Checkout Failed", str(exc))
+
+    @Slot(str)
+    def _on_delete_branch(self, name: str):
+        """Delete a branch after confirmation."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Delete Branch",
+            f"Delete branch '{name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.delete_branch(name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Deleted branch: {name}", 3000)
+        except Exception as exc:
+            logger.error("Delete branch failed: {}", exc)
+            QMessageBox.warning(self, "Delete Failed", str(exc))
+
+    # ── Merge operations ─────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_merge_branch(self, name: str):
+        """Merge a branch into the current HEAD."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            result = engine.merge_branch(name)
+
+            merge_type = result["result"]
+            if merge_type == "conflicts":
+                # Get full conflict data and show conflict view
+                conflict_data = engine.get_conflicts()
+                self._conflict_view.set_conflicts(conflict_data)
+                self._center_stack.setCurrentIndex(2)  # Show conflict view
+            else:
+                self.statusBar().showMessage(
+                    f"Merged '{name}' ({merge_type})", 5000
+                )
+
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+        except Exception as exc:
+            logger.error("Merge failed: {}", exc)
+            QMessageBox.warning(self, "Merge Failed", str(exc))
+
+    @Slot(str, bytes)
+    def _on_conflict_resolved(self, path: str, content: bytes):
+        """Handle resolution of a single conflict."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            engine.resolve_conflict(path, content)
+            self._conflict_view.mark_resolved(path)
+            self.statusBar().showMessage(f"Resolved: {path}", 3000)
+        except Exception as exc:
+            logger.error("Resolve conflict failed: {}", exc)
+            QMessageBox.warning(self, "Resolve Failed", str(exc))
+
+    @Slot()
+    def _on_merge_abort(self):
+        """Abort the current merge."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            engine.abort()
+            self._conflict_view.clear()
+            self._center_stack.setCurrentIndex(0)  # Back to working copy
+            self._refresh_status()
+            self.statusBar().showMessage("Merge aborted", 3000)
+        except Exception as exc:
+            logger.error("Merge abort failed: {}", exc)
+            QMessageBox.warning(self, "Abort Failed", str(exc))
+
+    @Slot()
+    def _on_merge_complete(self):
+        """Complete the merge after all conflicts are resolved."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            user = repo.default_signature
+            tree = repo.index.write_tree()
+            head_oid = repo.head.target
+
+            # Find the MERGE_HEAD for the second parent
+            merge_head_path = os.path.join(repo.path, "MERGE_HEAD")
+            if os.path.exists(merge_head_path):
+                with open(merge_head_path) as f:
+                    their_hex = f.read().strip()
+                their_oid = pygit2.Oid(hex=their_hex)
+                parents = [head_oid, their_oid]
+            else:
+                parents = [head_oid]
+
+            # Read MERGE_MSG for commit message
+            merge_msg_path = os.path.join(repo.path, "MERGE_MSG")
+            if os.path.exists(merge_msg_path):
+                with open(merge_msg_path) as f:
+                    message = f.read().strip()
+            else:
+                message = "Merge commit"
+
+            repo.create_commit("HEAD", user, user, message, tree, parents)
+            repo.state_cleanup()
+
+            self._conflict_view.clear()
+            self._center_stack.setCurrentIndex(0)  # Back to working copy
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self.statusBar().showMessage("Merge completed", 5000)
+        except Exception as exc:
+            logger.error("Merge complete failed: {}", exc)
+            QMessageBox.warning(self, "Merge Failed", str(exc))
+
+    # ── Tag operations ────────────────────────────────────────────────
+
+    @Slot()
+    def _on_create_tag(self):
+        """Show dialog to create a new tag."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Create Tag", "Tag name:")
+        if not ok or not name.strip():
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = TagEngine(repo)
+            engine.create_lightweight(name.strip())
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Created tag: {name.strip()}", 3000)
+        except Exception as exc:
+            logger.error("Create tag failed: {}", exc)
+            QMessageBox.warning(self, "Create Tag Failed", str(exc))
+
+    @Slot(str)
+    def _on_delete_tag(self, name: str):
+        """Delete a tag after confirmation."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Delete Tag",
+            f"Delete tag '{name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = TagEngine(repo)
+            engine.delete(name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Deleted tag: {name}", 3000)
+        except Exception as exc:
+            logger.error("Delete tag failed: {}", exc)
+            QMessageBox.warning(self, "Delete Tag Failed", str(exc))
+
+    # ── Stash operations ──────────────────────────────────────────────
+
+    @Slot()
+    def _on_stash_save(self):
+        """Save current changes to stash."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        message, ok = QInputDialog.getText(
+            self, "Stash Changes", "Stash message (optional):"
+        )
+        if not ok:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StashEngine(repo)
+            engine.save(message=message or "")
+            self._refresh_status()
+            self._refresh_sidebar()
+            self.statusBar().showMessage("Changes stashed", 3000)
+        except Exception as exc:
+            logger.error("Stash save failed: {}", exc)
+            QMessageBox.warning(self, "Stash Failed", str(exc))
+
+    @Slot(int)
+    def _on_stash_apply(self, index: int):
+        """Apply a stash entry."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StashEngine(repo)
+            engine.apply(index)
+            self._refresh_status()
+            self.statusBar().showMessage(f"Applied stash@{{{index}}}", 3000)
+        except Exception as exc:
+            logger.error("Stash apply failed: {}", exc)
+            QMessageBox.warning(self, "Stash Apply Failed", str(exc))
+
+    @Slot(int)
+    def _on_stash_pop(self, index: int):
+        """Pop a stash entry (apply + drop)."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StashEngine(repo)
+            engine.pop(index)
+            self._refresh_status()
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Popped stash@{{{index}}}", 3000)
+        except Exception as exc:
+            logger.error("Stash pop failed: {}", exc)
+            QMessageBox.warning(self, "Stash Pop Failed", str(exc))
+
+    @Slot(int)
+    def _on_stash_drop(self, index: int):
+        """Drop a stash entry."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Drop Stash",
+            f"Drop stash@{{{index}}}? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StashEngine(repo)
+            engine.drop(index)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Dropped stash@{{{index}}}", 3000)
+        except Exception as exc:
+            logger.error("Stash drop failed: {}", exc)
+            QMessageBox.warning(self, "Stash Drop Failed", str(exc))
+
+    # ── Search ────────────────────────────────────────────────────────
+
+    @Slot()
+    def _on_search(self):
+        """Show the search dialog."""
+        if not self._repo_path:
+            return
+        from gitmgr.core.log_walker import LogWalker
+        from gitmgr.views.search_dialog import SearchDialog
+
+        dialog = SearchDialog(parent=self)
+
+        def do_search(query, field):
+            repo = pygit2.Repository(self._repo_path)
+            walker = LogWalker(repo)
+            if field == "path":
+                return walker.file_history(query)
+            return walker.search(query, field=field)
+
+        dialog.set_search_callback(do_search)
+        dialog.commit_selected.connect(self._on_commit_selected)
+        dialog.exec()
+
+    # ── Blame ─────────────────────────────────────────────────────────
+
+    def _show_blame(self, path: str):
+        """Show blame view for a file."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = BlameEngine(repo)
+            result = engine.blame_file(path)
+            if result:
+                self._blame_view.display_blame(path, result)
+                self._right_stack.setCurrentIndex(2)  # Show blame view
+            else:
+                self.statusBar().showMessage(
+                    f"No blame data for {path}", 3000
+                )
+        except Exception as exc:
+            logger.error("Blame failed: {}", exc)
+            self.statusBar().showMessage(f"Blame failed: {exc}", 5000)
+
+    # ── Reflog / Undo ──────────────────────────────────────────────────
+
+    @Slot()
+    def _on_show_reflog(self):
+        """Show the reflog view."""
+        if not self._repo_path:
+            return
+        from gitmgr.core.reflog_ops import ReflogEngine
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = ReflogEngine(repo)
+            entries = engine.list_entries()
+            self._reflog_view.set_entries(entries)
+            self._center_stack.setCurrentIndex(3)  # Reflog view
+        except Exception as exc:
+            logger.error("Reflog failed: {}", exc)
+            self.statusBar().showMessage(f"Reflog failed: {exc}", 5000)
+
+    @Slot(str, bool)
+    def _on_undo_to(self, oid: str, hard: bool):
+        """Reset HEAD to a prior state from the reflog."""
+        if not self._repo_path:
+            return
+        action = "Hard reset" if hard else "Reset"
+        reply = QMessageBox.question(
+            self,
+            f"{action} to {oid[:8]}",
+            f"{action} HEAD to {oid[:8]}?\n"
+            + ("This will DISCARD all uncommitted changes!" if hard
+               else "Uncommitted changes will become unstaged."),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            from gitmgr.core.reflog_ops import ReflogEngine
+
+            repo = pygit2.Repository(self._repo_path)
+            engine = ReflogEngine(repo)
+            engine.undo_to(oid, hard=hard)
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(
+                f"Reset to {oid[:8]} ({'hard' if hard else 'mixed'})", 5000
+            )
+        except Exception as exc:
+            logger.error("Undo failed: {}", exc)
+            QMessageBox.warning(self, "Reset Failed", str(exc))
+
+    # ── Interactive Rebase ────────────────────────────────────────────
+
+    @Slot()
+    def _on_start_rebase(self):
+        """Show the interactive rebase view."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        from gitmgr.core.rebase_ops import RebaseEngine
+
+        count, ok = QInputDialog.getInt(
+            self, "Interactive Rebase",
+            "Number of recent commits to include:", 10, 1, 100,
+        )
+        if not ok:
+            return
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RebaseEngine(repo)
+            steps = engine.get_rebase_plan(count=count)
+            if not steps:
+                self.statusBar().showMessage("No commits to rebase", 3000)
+                return
+            self._rebase_view.set_steps(steps)
+            self._center_stack.setCurrentIndex(4)  # Show rebase view
+        except Exception as exc:
+            logger.error("Rebase plan failed: {}", exc)
+            QMessageBox.warning(self, "Rebase Failed", str(exc))
+
+    @Slot(object)
+    def _on_execute_rebase(self, steps: list):
+        """Execute the interactive rebase with the given plan."""
+        if not self._repo_path:
+            return
+        from gitmgr.core.rebase_ops import RebaseEngine
+
+        reply = QMessageBox.question(
+            self,
+            "Execute Rebase",
+            "This will rewrite commit history. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RebaseEngine(repo)
+            new_oid = engine.execute_rebase(steps)
+            self._rebase_view.clear()
+            self._center_stack.setCurrentIndex(1)  # Back to history
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Rebase completed: {new_oid[:8]}", 5000
+            )
+        except Exception as exc:
+            logger.error("Rebase failed: {}", exc)
+            QMessageBox.warning(self, "Rebase Failed", str(exc))
+
+    @Slot()
+    def _on_cancel_rebase(self):
+        """Cancel the rebase and return to working copy."""
+        self._rebase_view.clear()
+        self._center_stack.setCurrentIndex(0)
+
+    # ── Cherry-pick ───────────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_cherry_pick(self, oid: str):
+        """Cherry-pick a commit onto the current branch."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = CommitEngine(repo)
+            new_oid = engine.cherry_pick(oid)
+            self._refresh_status()
+            self._refresh_history()
+            self.statusBar().showMessage(
+                f"Cherry-picked {oid[:8]} -> {new_oid[:8]}", 5000
+            )
+        except Exception as exc:
+            logger.error("Cherry-pick failed: {}", exc)
+            QMessageBox.warning(self, "Cherry-pick Failed", str(exc))
+
+    # ── Discard ──────────────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_discard_file(self, path: str):
+        """Discard unstaged changes in a file."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Discard Changes",
+            f"Discard all changes in '{path}'?\nThis cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.discard_file(path)
+            self._refresh_status()
+            self.statusBar().showMessage(f"Discarded changes: {path}", 3000)
+        except Exception as exc:
+            logger.error("Discard failed: {}", exc)
+            QMessageBox.warning(self, "Discard Failed", str(exc))
+
+    # ── File history ─────────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_file_history(self, path: str):
+        """Show commit history for a specific file."""
+        if not self._repo_path:
+            return
+        from gitmgr.core.log_walker import LogWalker
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            walker = LogWalker(repo)
+            commits = walker.file_history(path)
+            if commits:
+                self._history_view.set_commits(commits, has_more=False)
+                self._center_stack.setCurrentIndex(1)  # Switch to history
+                self.statusBar().showMessage(
+                    f"File history: {path} ({len(commits)} commits)", 5000
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"No history for {path}", 3000
+                )
+        except Exception as exc:
+            logger.error("File history failed: {}", exc)
+            self.statusBar().showMessage(f"File history failed: {exc}", 5000)
+
+    # ── Remote operations ────────────────────────────────────────────
+
+    @Slot()
+    def _on_fetch(self):
+        """Fetch from the default remote."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        dialog = ProgressDialog("Fetching...", parent=self)
+        worker = FetchWorker(self._repo_path)
+        worker.signals.progress.connect(dialog.update_progress)
+        worker.signals.message.connect(dialog.update_message)
+        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.finished.connect(self._on_fetch_done)
+        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._on_worker_error)
+        dialog.rejected.connect(worker.cancel)
+        QThreadPool.globalInstance().start(worker)
+        dialog.show()
+
+    @Slot(object)
+    def _on_fetch_done(self, result: dict):
+        """Handle fetch completion."""
+        received = result.get("received_objects", 0)
+        self.statusBar().showMessage(
+            f"Fetched {received} object(s) from {result['remote']}", 5000
+        )
+        self._refresh_sidebar()
+
+    @Slot()
+    def _on_push(self):
+        """Push to the default remote."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        dialog = ProgressDialog("Pushing...", parent=self)
+        worker = PushWorker(self._repo_path)
+        worker.signals.progress.connect(dialog.update_progress)
+        worker.signals.message.connect(dialog.update_message)
+        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.finished.connect(self._on_push_done)
+        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._on_worker_error)
+        dialog.rejected.connect(worker.cancel)
+        QThreadPool.globalInstance().start(worker)
+        dialog.show()
+
+    @Slot(object)
+    def _on_push_done(self, result: dict):
+        """Handle push completion."""
+        self.statusBar().showMessage(
+            f"Pushed to {result['remote']}", 5000
+        )
+        self._refresh_sidebar()
+
+    @Slot()
+    def _on_pull(self):
+        """Pull from the default remote."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        dialog = ProgressDialog("Pulling...", parent=self)
+        worker = PullWorker(self._repo_path)
+        worker.signals.progress.connect(dialog.update_progress)
+        worker.signals.message.connect(dialog.update_message)
+        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.finished.connect(self._on_pull_done)
+        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._on_worker_error)
+        dialog.rejected.connect(worker.cancel)
+        QThreadPool.globalInstance().start(worker)
+        dialog.show()
+
+    @Slot(object)
+    def _on_pull_done(self, result: dict):
+        """Handle pull completion."""
+        merge_type = result.get("merge", "unknown")
+        self.statusBar().showMessage(
+            f"Pull complete ({merge_type})", 5000
+        )
+        self._refresh_status()
+        self._refresh_history()
+        self._refresh_sidebar()
+
+    # ── Staging operations ───────────────────────────────────────────
+
+    @Slot(str)
+    def _on_stage_file(self, path: str):
+        """Stage a single file."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.stage_file(path)
+            self._refresh_status()
+        except Exception as exc:
+            logger.error("Stage failed: {}", exc)
+            self.statusBar().showMessage(f"Stage failed: {exc}", 5000)
+
+    @Slot(str)
+    def _on_unstage_file(self, path: str):
+        """Unstage a single file."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.unstage_file(path)
+            self._refresh_status()
+        except Exception as exc:
+            logger.error("Unstage failed: {}", exc)
+            self.statusBar().showMessage(f"Unstage failed: {exc}", 5000)
+
+    @Slot(int)
+    def _on_stage_hunk(self, hunk_index: int):
+        """Stage a single hunk."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.stage_hunk(file_path, hunk_index)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Staged hunk {hunk_index + 1} of {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Stage hunk failed: {}", exc)
+            self.statusBar().showMessage(f"Stage hunk failed: {exc}", 5000)
+
+    @Slot(int)
+    def _on_unstage_hunk(self, hunk_index: int):
+        """Unstage a single hunk."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.unstage_hunk(file_path, hunk_index)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Unstaged hunk {hunk_index + 1} of {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Unstage hunk failed: {}", exc)
+            self.statusBar().showMessage(f"Unstage hunk failed: {exc}", 5000)
+
+    @Slot(int, object)
+    def _on_stage_lines(self, hunk_index: int, line_indices: set):
+        """Stage selected lines from a hunk."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.stage_lines(file_path, hunk_index, line_indices)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Staged {len(line_indices)} line(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Stage lines failed: {}", exc)
+            self.statusBar().showMessage(f"Stage lines failed: {exc}", 5000)
+
+    @Slot(int, object)
+    def _on_unstage_lines(self, hunk_index: int, line_indices: set):
+        """Unstage selected lines from a staged hunk."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.unstage_lines(file_path, hunk_index, line_indices)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Unstaged {len(line_indices)} line(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Unstage lines failed: {}", exc)
+            self.statusBar().showMessage(
+                f"Unstage lines failed: {exc}", 5000
+            )
+
+    @Slot()
+    def _on_stage_all(self):
+        """Stage all changes."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.stage_all()
+            self._refresh_status()
+        except Exception as exc:
+            logger.error("Stage all failed: {}", exc)
+
+    @Slot()
+    def _on_unstage_all(self):
+        """Unstage all changes."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.unstage_all()
+            self._refresh_status()
+        except Exception as exc:
+            logger.error("Unstage all failed: {}", exc)
+
+    # ── Commit ───────────────────────────────────────────────────────
+
+    @Slot(str, bool)
+    def _on_commit(self, message: str, is_amend: bool):
+        """Create a commit with the given message."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = CommitEngine(repo)
+
+            if is_amend:
+                oid = engine.amend_commit(message=message)
+            else:
+                oid = engine.create_commit(message)
+
+            self._commit_panel.clear_message()
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"{'Amended' if is_amend else 'Created'} commit {oid[:8]}",
+                5000,
+            )
+            logger.info("Commit {}: {}", oid[:8], message.split('\n')[0])
+        except Exception as exc:
+            logger.error("Commit failed: {}", exc)
+            QMessageBox.warning(self, "Commit Failed", str(exc))
+
+    # ── Error handling ───────────────────────────────────────────────
+
+    @Slot(str, str)
+    def _on_worker_error(self, message: str, traceback: str):
+        """Handle errors from background workers."""
+        logger.error("Worker error: {}", message)
+        self.statusBar().showMessage(f"Error: {message}", 5000)
+
+    # ── Recent repositories ──────────────────────────────────────────
+
+    def _add_recent_repo(self, path: str):
+        """Add a path to the recent repositories list."""
+        recent = self._settings.value("recent_repos", []) or []
+        if path in recent:
+            recent.remove(path)
+        recent.insert(0, path)
+        recent = recent[:20]
+        self._settings.setValue("recent_repos", recent)
+        self._update_recent_repos_menu()
+
+    def _update_recent_repos_menu(self):
+        """Rebuild the recent repositories submenu."""
+        self._recent_menu.clear()
+        recent = self._settings.value("recent_repos", []) or []
+        if not recent:
+            action = QAction("(No recent repositories)", self)
+            action.setEnabled(False)
+            self._recent_menu.addAction(action)
+            return
+
+        for path in recent:
+            name = os.path.basename(path)
+            action = QAction(f"{name}  ({path})", self)
+            action.setData(path)
+            action.triggered.connect(
+                lambda checked, p=path: self.open_repository(p)
+            )
+            self._recent_menu.addAction(action)
+
+    def _sync_theme_menu(self):
+        """Update theme menu label to match current theme."""
+        from gitmgr.utils.theme import current_theme
+        if current_theme() == "dark":
+            self._theme_action.setText("Switch to &Light Theme")
+        else:
+            self._theme_action.setText("Switch to &Dark Theme")
+
+    @Slot()
+    def _on_toggle_theme(self):
+        """Toggle between light and dark themes."""
+        from gitmgr.utils.theme import current_theme, toggle_theme
+
+        new_theme = toggle_theme()
+        if new_theme == "dark":
+            self._theme_action.setText("Switch to &Light Theme")
+        else:
+            self._theme_action.setText("Switch to &Dark Theme")
+        self.statusBar().showMessage(f"Theme: {new_theme}", 3000)
+
+    # ── Image diff ────────────────────────────────────────────────────
+
+    def _show_image_diff(self, file_path: str, is_staged: bool):
+        """Show side-by-side image comparison for a binary image file."""
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            old_data = None
+            new_data = None
+
+            # Get the old version from HEAD tree
+            if not repo.head_is_unborn:
+                head_tree = repo.head.peel(pygit2.Tree)
+                try:
+                    entry = head_tree[file_path]
+                    blob = repo.get(entry.id)
+                    if isinstance(blob, pygit2.Blob):
+                        old_data = blob.data
+                except KeyError:
+                    pass  # New file, no old version
+
+            # Get the new version
+            if is_staged:
+                # New version is in the index
+                try:
+                    index_entry = repo.index[file_path]
+                    blob = repo.get(index_entry.id)
+                    if isinstance(blob, pygit2.Blob):
+                        new_data = blob.data
+                except (KeyError, ValueError):
+                    pass
+            else:
+                # New version is on disk
+                import os
+                full_path = os.path.join(repo.workdir or "", file_path)
+                if os.path.exists(full_path):
+                    with open(full_path, "rb") as f:
+                        new_data = f.read()
+
+            self._image_diff_view.display_image_diff(
+                file_path, old_data, new_data
+            )
+            self._right_stack.setCurrentIndex(3)  # Image diff view
+        except Exception as exc:
+            logger.error("Image diff failed: {}", exc)
+            self.statusBar().showMessage(f"Image diff failed: {exc}", 5000)
+
+    # ── Submodule operations ────────────────────────────────────────
+
+    @Slot(str)
+    def _on_submodule_update(self, name: str):
+        """Update a submodule."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.submodule_ops import SubmoduleEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = SubmoduleEngine(repo)
+            engine.update_submodule(name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Updated submodule: {name}", 5000
+            )
+        except Exception as exc:
+            logger.error("Submodule update failed: {}", exc)
+            QMessageBox.warning(self, "Submodule Update Failed", str(exc))
+
+    @Slot()
+    def _on_about(self):
+        """Show about dialog."""
+        QMessageBox.about(
+            self,
+            f"About {APP_DISPLAY_NAME}",
+            f"{APP_DISPLAY_NAME} v0.1.0\n\n"
+            "A cross-platform Git repository manager\n"
+            "inspired by Git Tower.\n\n"
+            "Built with PySide6 and pygit2.",
+        )

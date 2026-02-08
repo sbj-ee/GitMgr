@@ -1,0 +1,99 @@
+"""DAG lane-assignment algorithm for commit history visualization.
+
+Assigns horizontal lane positions to commits so they can be drawn as
+a branching graph in the history view. Uses a streaming algorithm that
+processes commits in topological order (newest first).
+"""
+
+from __future__ import annotations
+
+from gitmgr.core.datatypes import CommitInfo, GraphNode
+
+
+class GraphBuilder:
+    """Builds lane assignments for commit graph visualization."""
+
+    def build_graph(self, commits: list[CommitInfo]) -> list[GraphNode]:
+        """Assign lane positions to each commit.
+
+        Args:
+            commits: List of commits in time-descending order (newest first).
+
+        Returns:
+            List of GraphNode with lane assignments, same order as input.
+
+        Algorithm:
+            Maintain a list of "active lanes", where each lane tracks a
+            commit OID it's waiting for. Process commits top-to-bottom:
+
+            1. Find which lane this commit occupies (the lane waiting for it).
+               If no lane is waiting, allocate a new one.
+            2. Record the column for this commit.
+            3. For the first parent, keep the same lane (straight line down).
+            4. For additional parents (merges), allocate or find lanes.
+            5. If a lane is no longer needed, free it.
+        """
+        if not commits:
+            return []
+
+        # active_lanes[i] = OID that lane i is waiting for, or None if free
+        active_lanes: list[str | None] = []
+        nodes: list[GraphNode] = []
+
+        for commit in commits:
+            oid = commit.oid
+
+            # Find the lane this commit should go in
+            col = self._find_lane(active_lanes, oid)
+            if col == -1:
+                col = self._allocate_lane(active_lanes)
+            active_lanes[col] = None  # This commit is now placed
+
+            # Determine parent columns
+            parent_columns = []
+            for i, parent_oid in enumerate(commit.parent_oids):
+                if i == 0:
+                    # First parent: continues in the same lane
+                    active_lanes[col] = parent_oid
+                    parent_columns.append(col)
+                else:
+                    # Merge parent: find existing lane or allocate new one
+                    pcol = self._find_lane(active_lanes, parent_oid)
+                    if pcol == -1:
+                        pcol = self._allocate_lane(active_lanes)
+                        active_lanes[pcol] = parent_oid
+                    parent_columns.append(pcol)
+
+            # If this commit has no parents and its lane is empty, free it
+            if not commit.parent_oids:
+                active_lanes[col] = None
+
+            nodes.append(
+                GraphNode(
+                    commit=commit,
+                    column=col,
+                    parent_columns=parent_columns,
+                )
+            )
+
+            # Compact lanes: remove trailing None entries
+            while active_lanes and active_lanes[-1] is None:
+                active_lanes.pop()
+
+        return nodes
+
+    def _find_lane(self, lanes: list[str | None], oid: str) -> int:
+        """Find the lane waiting for the given OID. Returns -1 if not found."""
+        for i, lane_oid in enumerate(lanes):
+            if lane_oid == oid:
+                return i
+        return -1
+
+    def _allocate_lane(self, lanes: list[str | None]) -> int:
+        """Allocate a free lane, reusing empty slots if possible."""
+        for i, lane_oid in enumerate(lanes):
+            if lane_oid is None:
+                return i
+        # No free slot - add a new one
+        lanes.append(None)
+        return len(lanes) - 1

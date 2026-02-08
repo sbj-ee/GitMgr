@@ -1,0 +1,194 @@
+"""Data transfer objects shared across core modules.
+
+These are plain Python dataclasses with no Qt dependencies.
+They are passed between the core layer and the model/view layers.
+"""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from typing import Optional
+
+
+class FileStatus(Enum):
+    """Status of a file in the working copy or index."""
+
+    UNMODIFIED = auto()
+    MODIFIED = auto()
+    ADDED = auto()
+    DELETED = auto()
+    RENAMED = auto()
+    COPIED = auto()
+    IGNORED = auto()
+    UNTRACKED = auto()
+    CONFLICTED = auto()
+    TYPECHANGE = auto()
+
+
+class RepositoryState(Enum):
+    """Current state of the repository."""
+
+    NORMAL = auto()
+    MERGE = auto()
+    REBASE = auto()
+    REBASE_INTERACTIVE = auto()
+    REBASE_MERGE = auto()
+    CHERRYPICK = auto()
+    REVERT = auto()
+    BISECT = auto()
+    APPLY_MAILBOX = auto()
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    """A file with its working-copy/staging status."""
+
+    path: str
+    status: FileStatus
+    old_path: Optional[str] = None
+    is_staged: bool = False
+    is_binary: bool = False
+
+
+@dataclass(frozen=True)
+class CommitInfo:
+    """Metadata for a single commit."""
+
+    oid: str
+    short_oid: str
+    message: str
+    summary: str
+    author_name: str
+    author_email: str
+    author_date: datetime.datetime
+    committer_name: str
+    committer_email: str
+    committer_date: datetime.datetime
+    parent_oids: list[str] = field(default_factory=list)
+
+    @property
+    def is_merge(self) -> bool:
+        return len(self.parent_oids) > 1
+
+
+@dataclass(frozen=True)
+class BranchInfo:
+    """Information about a branch."""
+
+    name: str
+    is_head: bool = False
+    is_remote: bool = False
+    upstream: Optional[str] = None
+    ahead: int = 0
+    behind: int = 0
+    target_oid: str = ""
+
+
+@dataclass(frozen=True)
+class DiffLineInfo:
+    """A single line in a diff hunk."""
+
+    origin: str  # '+', '-', ' ' (context), '>' (add eol), '<' (remove eol)
+    content: str
+    old_lineno: int  # -1 if not applicable
+    new_lineno: int  # -1 if not applicable
+
+
+@dataclass(frozen=True)
+class DiffHunkInfo:
+    """A hunk within a file diff."""
+
+    header: str
+    old_start: int
+    old_lines: int
+    new_start: int
+    new_lines: int
+    lines: list[DiffLineInfo] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DiffFileInfo:
+    """Diff information for a single file."""
+
+    old_path: Optional[str]
+    new_path: Optional[str]
+    status: FileStatus
+    is_binary: bool = False
+    hunks: list[DiffHunkInfo] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class StashEntry:
+    """A stash entry."""
+
+    index: int
+    message: str
+    oid: str
+
+
+@dataclass(frozen=True)
+class TagInfo:
+    """Information about a tag."""
+
+    name: str
+    target_oid: str
+    message: Optional[str] = None
+    is_annotated: bool = False
+    tagger_name: Optional[str] = None
+    tagger_date: Optional[datetime.datetime] = None
+
+
+@dataclass(frozen=True)
+class RemoteInfo:
+    """Information about a remote."""
+
+    name: str
+    url: str
+    push_url: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class BlameLineInfo:
+    """Blame annotation for a single line."""
+
+    line_number: int
+    content: str
+    commit_oid: str
+    author_name: str
+    author_date: datetime.datetime
+    orig_path: str
+    orig_line_number: int
+
+
+@dataclass(frozen=True)
+class GraphNode:
+    """A commit's position in the DAG visualization."""
+
+    commit: CommitInfo
+    column: int
+    parent_columns: list[int] = field(default_factory=list)
+    is_branch_tip: bool = False
+    branch_name: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ReflogEntry:
+    """A single reflog entry."""
+
+    oid: str
+    message: str
+    committer_name: str
+    committer_date: datetime.datetime
+
+
+@dataclass(frozen=True)
+class SubmoduleInfo:
+    """Information about a submodule."""
+
+    name: str
+    path: str
+    url: str
+    head_oid: Optional[str] = None
+    is_initialized: bool = False

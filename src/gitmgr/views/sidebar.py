@@ -1,0 +1,295 @@
+"""Sidebar with branches, tags, stashes, and remotes tree."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QMenu,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from gitmgr.core.datatypes import (
+    BranchInfo, RemoteInfo, StashEntry, SubmoduleInfo, TagInfo,
+)
+
+
+class Sidebar(QWidget):
+    """Left sidebar showing repo structure: workspace, branches, tags, etc.
+
+    Signals:
+        working_copy_clicked(): Switch to working copy view.
+        history_clicked(): Switch to history view.
+        branch_checkout_requested(str): Checkout a branch by name.
+        branch_create_requested(): Show create branch dialog.
+        branch_delete_requested(str): Delete a branch by name.
+        branch_merge_requested(str): Merge a branch by name.
+        tag_selected(str): A tag was selected.
+        tag_create_requested(): Show create tag dialog.
+        tag_delete_requested(str): Delete a tag by name.
+        stash_apply_requested(int): Apply a stash by index.
+        stash_pop_requested(int): Pop a stash by index.
+        stash_drop_requested(int): Drop a stash by index.
+    """
+
+    working_copy_clicked = Signal()
+    history_clicked = Signal()
+    branch_checkout_requested = Signal(str)
+    branch_create_requested = Signal()
+    branch_delete_requested = Signal(str)
+    branch_merge_requested = Signal(str)
+    tag_selected = Signal(str)
+    tag_create_requested = Signal()
+    tag_delete_requested = Signal(str)
+    stash_apply_requested = Signal(int)
+    stash_pop_requested = Signal(int)
+    stash_drop_requested = Signal(int)
+    submodule_update_requested = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self._tree = QTreeWidget()
+        self._tree.setHeaderHidden(True)
+        self._tree.setIndentation(16)
+        self._tree.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._tree.customContextMenuRequested.connect(self._on_context_menu)
+        self._tree.itemClicked.connect(self._on_item_clicked)
+        self._tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+
+        layout.addWidget(self._tree)
+
+        # Create top-level sections
+        self._workspace_item = QTreeWidgetItem(self._tree, ["WORKSPACE"])
+        self._workspace_item.setFlags(
+            self._workspace_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        font = self._workspace_item.font(0)
+        font.setBold(True)
+        font.setPointSize(font.pointSize() - 1)
+        self._workspace_item.setFont(0, font)
+
+        self._wc_item = QTreeWidgetItem(self._workspace_item, ["Working Copy"])
+        self._wc_item.setData(0, Qt.ItemDataRole.UserRole, "working_copy")
+
+        self._history_item = QTreeWidgetItem(self._workspace_item, ["History"])
+        self._history_item.setData(0, Qt.ItemDataRole.UserRole, "history")
+
+        self._branches_item = QTreeWidgetItem(self._tree, ["BRANCHES"])
+        self._branches_item.setFlags(
+            self._branches_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._branches_item.setFont(0, font)
+
+        self._local_item = QTreeWidgetItem(self._branches_item, ["Local"])
+        self._remote_branches_item = QTreeWidgetItem(self._branches_item, ["Remote"])
+
+        self._tags_item = QTreeWidgetItem(self._tree, ["TAGS"])
+        self._tags_item.setFlags(
+            self._tags_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._tags_item.setFont(0, font)
+
+        self._stashes_item = QTreeWidgetItem(self._tree, ["STASHES"])
+        self._stashes_item.setFlags(
+            self._stashes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._stashes_item.setFont(0, font)
+
+        self._remotes_item = QTreeWidgetItem(self._tree, ["REMOTES"])
+        self._remotes_item.setFlags(
+            self._remotes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._remotes_item.setFont(0, font)
+
+        self._submodules_item = QTreeWidgetItem(self._tree, ["SUBMODULES"])
+        self._submodules_item.setFlags(
+            self._submodules_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._submodules_item.setFont(0, font)
+
+        # Expand workspace and branches by default
+        self._workspace_item.setExpanded(True)
+        self._branches_item.setExpanded(True)
+        self._local_item.setExpanded(True)
+
+    def refresh(
+        self,
+        branches: list[BranchInfo],
+        tags: list[TagInfo],
+        stashes: list[StashEntry],
+        remotes: list[RemoteInfo],
+        head_branch: str | None = None,
+        submodules: list[SubmoduleInfo] | None = None,
+    ):
+        """Update all sidebar sections."""
+        self._refresh_branches(branches, head_branch)
+        self._refresh_tags(tags)
+        self._refresh_stashes(stashes)
+        self._refresh_remotes(remotes)
+        self._refresh_submodules(submodules or [])
+
+    def _refresh_branches(self, branches: list[BranchInfo], head: str | None):
+        """Update branch listings."""
+        while self._local_item.childCount():
+            self._local_item.removeChild(self._local_item.child(0))
+        while self._remote_branches_item.childCount():
+            self._remote_branches_item.removeChild(
+                self._remote_branches_item.child(0)
+            )
+
+        remote_groups: dict[str, list[BranchInfo]] = {}
+
+        for branch in branches:
+            if branch.is_remote:
+                parts = branch.name.split("/", 1)
+                remote_name = parts[0] if len(parts) > 1 else "origin"
+                remote_groups.setdefault(remote_name, []).append(branch)
+            else:
+                item = QTreeWidgetItem(self._local_item, [branch.name])
+                item.setData(0, Qt.ItemDataRole.UserRole, f"branch:{branch.name}")
+                if branch.name == head:
+                    font = item.font(0)
+                    font.setBold(True)
+                    item.setFont(0, font)
+                if branch.ahead or branch.behind:
+                    tooltip = []
+                    if branch.ahead:
+                        tooltip.append(f"{branch.ahead} ahead")
+                    if branch.behind:
+                        tooltip.append(f"{branch.behind} behind")
+                    item.setToolTip(0, ", ".join(tooltip))
+
+        for remote_name, rbranches in remote_groups.items():
+            group = QTreeWidgetItem(self._remote_branches_item, [remote_name])
+            for rb in rbranches:
+                short_name = rb.name.split("/", 1)[-1] if "/" in rb.name else rb.name
+                item = QTreeWidgetItem(group, [short_name])
+                item.setData(
+                    0, Qt.ItemDataRole.UserRole, f"remote_branch:{rb.name}"
+                )
+
+    def _refresh_tags(self, tags: list[TagInfo]):
+        while self._tags_item.childCount():
+            self._tags_item.removeChild(self._tags_item.child(0))
+        for tag in tags:
+            item = QTreeWidgetItem(self._tags_item, [tag.name])
+            item.setData(0, Qt.ItemDataRole.UserRole, f"tag:{tag.name}")
+
+    def _refresh_stashes(self, stashes: list[StashEntry]):
+        while self._stashes_item.childCount():
+            self._stashes_item.removeChild(self._stashes_item.child(0))
+        for stash in stashes:
+            item = QTreeWidgetItem(self._stashes_item, [stash.message])
+            item.setData(0, Qt.ItemDataRole.UserRole, f"stash:{stash.index}")
+
+    def _refresh_remotes(self, remotes: list[RemoteInfo]):
+        while self._remotes_item.childCount():
+            self._remotes_item.removeChild(self._remotes_item.child(0))
+        for remote in remotes:
+            label = f"{remote.name} ({remote.url})"
+            item = QTreeWidgetItem(self._remotes_item, [label])
+            item.setData(0, Qt.ItemDataRole.UserRole, f"remote:{remote.name}")
+
+    def _refresh_submodules(self, submodules: list[SubmoduleInfo]):
+        while self._submodules_item.childCount():
+            self._submodules_item.removeChild(self._submodules_item.child(0))
+        for sub in submodules:
+            status = "initialized" if sub.is_initialized else "not initialized"
+            label = f"{sub.path} ({status})"
+            item = QTreeWidgetItem(self._submodules_item, [label])
+            item.setData(
+                0, Qt.ItemDataRole.UserRole, f"submodule:{sub.name}"
+            )
+            item.setToolTip(0, f"URL: {sub.url}")
+
+    @Slot(QTreeWidgetItem, int)
+    def _on_item_clicked(self, item: QTreeWidgetItem, column: int):
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if data == "working_copy":
+            self.working_copy_clicked.emit()
+        elif data == "history":
+            self.history_clicked.emit()
+        elif data and data.startswith("tag:"):
+            tag_name = data[len("tag:"):]
+            self.tag_selected.emit(tag_name)
+
+    @Slot(QTreeWidgetItem, int)
+    def _on_item_double_clicked(self, item: QTreeWidgetItem, column: int):
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if data and data.startswith("branch:"):
+            branch_name = data[len("branch:"):]
+            self.branch_checkout_requested.emit(branch_name)
+
+    @Slot()
+    def _on_context_menu(self, pos):
+        item = self._tree.itemAt(pos)
+        if not item:
+            return
+
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+
+        menu = QMenu(self)
+
+        if data.startswith("branch:"):
+            branch_name = data[len("branch:"):]
+            checkout_action = menu.addAction(f"Checkout '{branch_name}'")
+            checkout_action.triggered.connect(
+                lambda: self.branch_checkout_requested.emit(branch_name)
+            )
+            merge_action = menu.addAction(f"Merge '{branch_name}' into current")
+            merge_action.triggered.connect(
+                lambda: self.branch_merge_requested.emit(branch_name)
+            )
+            menu.addSeparator()
+            delete_action = menu.addAction(f"Delete '{branch_name}'")
+            delete_action.triggered.connect(
+                lambda: self.branch_delete_requested.emit(branch_name)
+            )
+
+        elif data.startswith("tag:"):
+            tag_name = data[len("tag:"):]
+            delete_action = menu.addAction(f"Delete Tag '{tag_name}'")
+            delete_action.triggered.connect(
+                lambda: self.tag_delete_requested.emit(tag_name)
+            )
+
+        elif data.startswith("stash:"):
+            stash_index = int(data[len("stash:"):])
+            apply_action = menu.addAction("Apply Stash")
+            apply_action.triggered.connect(
+                lambda: self.stash_apply_requested.emit(stash_index)
+            )
+            pop_action = menu.addAction("Pop Stash (Apply & Drop)")
+            pop_action.triggered.connect(
+                lambda: self.stash_pop_requested.emit(stash_index)
+            )
+            menu.addSeparator()
+            drop_action = menu.addAction("Drop Stash")
+            drop_action.triggered.connect(
+                lambda: self.stash_drop_requested.emit(stash_index)
+            )
+
+        elif data.startswith("submodule:"):
+            sub_name = data[len("submodule:"):]
+            update_action = menu.addAction(f"Update '{sub_name}'")
+            update_action.triggered.connect(
+                lambda: self.submodule_update_requested.emit(sub_name)
+            )
+
+        if menu.actions():
+            menu.exec(self._tree.mapToGlobal(pos))

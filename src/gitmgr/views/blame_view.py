@@ -45,8 +45,9 @@ class BlameView(QWidget):
         self._table.verticalHeader().setDefaultSectionSize(20)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
 
-        font = QFont("Menlo, Consolas, monospace", 11)
+        font = QFont("Menlo", 11)
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
         self._table.setFont(font)
 
         header = self._table.horizontalHeader()

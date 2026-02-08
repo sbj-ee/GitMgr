@@ -99,8 +99,9 @@ class ConflictView(QWidget):
         # Three-pane editor: ours | result | theirs
         pane_splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        mono_font = QFont("Menlo, Consolas, monospace", 11)
+        mono_font = QFont("Menlo", 11)
         mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        mono_font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
 
         # Ours pane
         ours_widget = QWidget()

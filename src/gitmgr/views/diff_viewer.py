@@ -45,7 +45,7 @@ class HunkWidget(QWidget):
 
         header_label = QLabel(hunk.header.strip())
         header_label.setStyleSheet(
-            "color: #0366d6; font-family: monospace; font-size: 11px;"
+            "color: #0366d6; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
         )
         header.addWidget(header_label)
         header.addStretch()
@@ -70,8 +70,9 @@ class HunkWidget(QWidget):
         layout.addLayout(header)
 
         # Hunk lines with checkboxes on changed lines
-        mono_font = QFont("Menlo, Consolas, monospace", 12)
+        mono_font = QFont("Menlo", 12)
         mono_font.setStyleHint(QFont.StyleHint.Monospace)
+        mono_font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
 
         for i, line in enumerate(hunk.lines):
             origin = line.origin

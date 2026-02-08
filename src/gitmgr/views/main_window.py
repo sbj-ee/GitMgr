@@ -293,6 +293,7 @@ class MainWindow(QMainWindow):
     def _setup_toolbar(self):
         """Create the main toolbar."""
         toolbar = QToolBar("Main Toolbar")
+        toolbar.setObjectName("MainToolbar")
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
 

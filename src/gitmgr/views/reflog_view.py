@@ -57,8 +57,9 @@ class ReflogView(QWidget):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
 
-        font = QFont("Menlo, Consolas, monospace", 11)
+        font = QFont("Menlo", 11)
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
         self._table.setFont(font)
 
         header_view = self._table.horizontalHeader()

@@ -108,8 +108,9 @@ class RebaseView(QWidget):
         )
         self._table.verticalHeader().setVisible(True)
 
-        font = QFont("Menlo, Consolas, monospace", 11)
+        font = QFont("Menlo", 11)
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
         self._table.setFont(font)
 
         from PySide6.QtWidgets import QHeaderView

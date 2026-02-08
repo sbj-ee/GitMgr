@@ -70,8 +70,9 @@ class SearchDialog(QDialog):
 
         self._result_list = QListWidget()
         self._result_list.setAlternatingRowColors(True)
-        font = QFont("Menlo, Consolas, monospace", 11)
+        font = QFont("Menlo", 11)
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
         self._result_list.setFont(font)
         self._result_list.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self._result_list)

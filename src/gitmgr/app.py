@@ -25,14 +25,14 @@ def main():
     setup_logging()
     logger.info("Starting {}", APP_NAME)
 
+    # Enable high-DPI scaling (must be set before QApplication)
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
-
-    # Enable high-DPI scaling
-    app.setHighDpiScaleFactorRoundingPolicy(
-        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-    )
 
     # Apply saved theme
     from gitmgr.utils.theme import apply_theme, current_theme

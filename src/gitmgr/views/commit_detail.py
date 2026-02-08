@@ -29,7 +29,7 @@ class CommitDetailView(QWidget):
         self._sha_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        self._sha_label.setStyleSheet("font-family: monospace; color: #666;")
+        self._sha_label.setStyleSheet("font-family: Menlo, Consolas, 'DejaVu Sans Mono'; color: #666;")
         layout.addWidget(self._sha_label)
 
         self._author_label = QLabel("")
@@ -41,8 +41,9 @@ class CommitDetailView(QWidget):
 
         self._message_edit = QPlainTextEdit()
         self._message_edit.setReadOnly(True)
-        font = QFont("Menlo, Consolas, monospace", 12)
+        font = QFont("Menlo", 12)
         font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
         self._message_edit.setFont(font)
         layout.addWidget(self._message_edit)
 

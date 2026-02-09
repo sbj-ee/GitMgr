@@ -125,6 +125,7 @@ class HunkWidget(QWidget):
     action_clicked = Signal(int)  # hunk_index (stage/unstage entire hunk)
     discard_clicked = Signal(int)  # hunk_index (discard hunk from workdir)
     lines_action_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
+    discard_lines_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
                  parent=None, read_only: bool = False):
@@ -157,6 +158,21 @@ class HunkWidget(QWidget):
             self._lines_btn.clicked.connect(self._on_lines_action)
             self._lines_btn.setEnabled(False)
             header.addWidget(self._lines_btn)
+
+            # "Discard Lines" button (only for unstaged hunks)
+            if not is_staged:
+                self._discard_lines_btn = QPushButton("Discard Lines")
+                self._discard_lines_btn.setFixedHeight(22)
+                self._discard_lines_btn.setStyleSheet(
+                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                )
+                self._discard_lines_btn.clicked.connect(
+                    self._on_discard_lines_action
+                )
+                self._discard_lines_btn.setEnabled(False)
+                header.addWidget(self._discard_lines_btn)
+            else:
+                self._discard_lines_btn = None
 
             # "Discard Hunk" button (only for unstaged hunks)
             if not is_staged:
@@ -321,17 +337,25 @@ class HunkWidget(QWidget):
         return row
 
     def _update_lines_button(self):
-        """Enable/disable the lines action button based on selection."""
+        """Enable/disable the lines action buttons based on selection."""
         if self._lines_btn is None:
             return
         any_checked = any(cb.isChecked() for _, cb in self._line_checkboxes)
         self._lines_btn.setEnabled(any_checked)
+        if self._discard_lines_btn is not None:
+            self._discard_lines_btn.setEnabled(any_checked)
 
     def _on_lines_action(self):
         """Emit signal with selected line indices."""
         selected = {idx for idx, cb in self._line_checkboxes if cb.isChecked()}
         if selected:
             self.lines_action_clicked.emit(self._hunk_index, selected)
+
+    def _on_discard_lines_action(self):
+        """Emit signal with selected line indices for discard."""
+        selected = {idx for idx, cb in self._line_checkboxes if cb.isChecked()}
+        if selected:
+            self.discard_lines_clicked.emit(self._hunk_index, selected)
 
 
 # ── Split (Side-by-Side) Hunk Widget ────────────────────────────────
@@ -499,6 +523,7 @@ class DiffViewer(QWidget):
     discard_hunk_requested = Signal(int)
     stage_lines_requested = Signal(int, object)
     unstage_lines_requested = Signal(int, object)
+    discard_lines_requested = Signal(int, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -644,6 +669,9 @@ class DiffViewer(QWidget):
                         )
                         widget.discard_clicked.connect(
                             self.discard_hunk_requested.emit
+                        )
+                        widget.discard_lines_clicked.connect(
+                            self.discard_lines_requested.emit
                         )
 
             # Insert before the stretch

@@ -372,6 +372,54 @@ class StagingEngine:
                     f"Failed to discard hunk {hunk_index} of {path}: {exc}"
                 ) from exc
 
+    def discard_lines(
+        self, path: str, hunk_index: int, line_indices: set[int]
+    ) -> None:
+        """Discard selected lines from the working directory.
+
+        Constructs a reversed filtered patch for the specified lines from
+        the workdir diff, then applies it to the working directory.
+
+        Args:
+            path: File path relative to the repo root.
+            hunk_index: Zero-based index of the hunk.
+            line_indices: Set of zero-based indices into the hunk's lines
+                          to discard (only + and - lines are meaningful).
+        """
+        with self._lock:
+            try:
+                self._repo.index.read()
+                diff = self._repo.index.diff_to_workdir(
+                    flags=pygit2.GIT_DIFF_INCLUDE_UNTRACKED,
+                )
+                patch = self._find_patch_for_path(diff, path)
+                if patch is None:
+                    raise StagingError(f"No diff found for {path}")
+
+                hunks = list(patch.hunks)
+                if hunk_index < 0 or hunk_index >= len(hunks):
+                    raise StagingError(
+                        f"Hunk index {hunk_index} out of range for {path}"
+                    )
+
+                filtered = self._build_reversed_filtered_hunk_patch(
+                    patch, hunk_index, line_indices
+                )
+                parsed = pygit2.Diff.parse_diff(filtered)
+                self._repo.apply(
+                    parsed,
+                    location=pygit2.GIT_APPLY_LOCATION_WORKDIR,
+                )
+                logger.debug(
+                    "Discarded {} lines of hunk {} of {}",
+                    len(line_indices), hunk_index, path,
+                )
+            except pygit2.GitError as exc:
+                raise StagingError(
+                    f"Failed to discard lines of hunk {hunk_index} of "
+                    f"{path}: {exc}"
+                ) from exc
+
     def _find_patch_for_path(
         self, diff: pygit2.Diff, path: str
     ) -> Optional[pygit2.Patch]:

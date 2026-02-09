@@ -132,6 +132,10 @@ class MainWindow(QMainWindow):
         self._working_copy.file_selected.connect(self._on_file_selected)
         self._working_copy.stage_file_requested.connect(self._on_stage_file)
         self._working_copy.unstage_file_requested.connect(self._on_unstage_file)
+        self._working_copy.stage_files_requested.connect(self._on_stage_files)
+        self._working_copy.unstage_files_requested.connect(
+            self._on_unstage_files
+        )
         self._working_copy.stage_all_requested.connect(self._on_stage_all)
         self._working_copy.unstage_all_requested.connect(self._on_unstage_all)
         self._working_copy.discard_file_requested.connect(self._on_discard_file)
@@ -181,6 +185,7 @@ class MainWindow(QMainWindow):
         self._diff_viewer.stage_hunk_requested.connect(self._on_stage_hunk)
         self._diff_viewer.unstage_hunk_requested.connect(self._on_unstage_hunk)
         self._diff_viewer.discard_hunk_requested.connect(self._on_discard_hunk)
+        self._diff_viewer.discard_lines_requested.connect(self._on_discard_lines)
         self._diff_viewer.stage_lines_requested.connect(self._on_stage_lines)
         self._diff_viewer.unstage_lines_requested.connect(self._on_unstage_lines)
         self._right_stack.addWidget(self._diff_viewer)  # page 0
@@ -1261,6 +1266,36 @@ class MainWindow(QMainWindow):
             logger.error("Discard hunk failed: {}", exc)
             QMessageBox.warning(self, "Discard Failed", str(exc))
 
+    @Slot(int, object)
+    def _on_discard_lines(self, hunk_index: int, line_indices: set):
+        """Discard selected lines from a hunk in the working directory."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        n = len(line_indices)
+        reply = QMessageBox.question(
+            self,
+            "Discard Lines",
+            f"Discard {n} selected line(s) from '{file_path}'?\n"
+            "This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.discard_lines(file_path, hunk_index, line_indices)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Discarded {n} line(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Discard lines failed: {}", exc)
+            QMessageBox.warning(self, "Discard Failed", str(exc))
+
     @Slot(str)
     def _on_add_to_gitignore(self, path: str):
         """Append a path to the repo's .gitignore file."""
@@ -1577,6 +1612,42 @@ class MainWindow(QMainWindow):
             self._refresh_status()
         except Exception as exc:
             logger.error("Unstage failed: {}", exc)
+            self.statusBar().showMessage(f"Unstage failed: {exc}", 5000)
+
+    @Slot(object)
+    def _on_stage_files(self, paths: list):
+        """Stage multiple files at once."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            for path in paths:
+                engine.stage_file(path)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Staged {len(paths)} file(s)", 3000
+            )
+        except Exception as exc:
+            logger.error("Stage files failed: {}", exc)
+            self.statusBar().showMessage(f"Stage failed: {exc}", 5000)
+
+    @Slot(object)
+    def _on_unstage_files(self, paths: list):
+        """Unstage multiple files at once."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            for path in paths:
+                engine.unstage_file(path)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Unstaged {len(paths)} file(s)", 3000
+            )
+        except Exception as exc:
+            logger.error("Unstage files failed: {}", exc)
             self.statusBar().showMessage(f"Unstage failed: {exc}", 5000)
 
     @Slot(int)

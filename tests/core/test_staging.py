@@ -408,6 +408,80 @@ class TestDiscardHunk:
             engine.discard_hunk("nonexistent.txt", 0)
 
 
+class TestDiscardLines:
+    """Tests for discarding individual lines from the working directory."""
+
+    @pytest.fixture
+    def multiline_repo(self, temp_repo):
+        """Create a repo with a multi-line file with several changes."""
+        repo = pygit2.Repository(temp_repo)
+        workdir = repo.workdir
+
+        p = Path(workdir) / "multi.txt"
+        p.write_text("line1\nline2\nline3\nline4\nline5\n")
+        repo.index.add("multi.txt")
+        repo.index.write()
+
+        sig = pygit2.Signature("Test User", "test@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", sig, sig, "Add multi.txt", tree, [parent]
+        )
+
+        # Modify multiple lines in the working directory
+        p.write_text("line1\nLINE2\nline3\nLINE4\nline5\n")
+
+        return temp_repo
+
+    def test_discard_lines_basic(self, multiline_repo):
+        """Discard only the first '+' line change, keeping the other."""
+        repo = pygit2.Repository(multiline_repo)
+        engine = StagingEngine(repo)
+
+        # Get the diff to find line indices
+        repo.index.read()
+        diff = repo.index.diff_to_workdir(
+            flags=pygit2.GIT_DIFF_INCLUDE_UNTRACKED,
+        )
+        patch = None
+        for p in diff:
+            if p.delta.new_file.path == "multi.txt":
+                patch = p
+                break
+        assert patch is not None
+
+        hunk = list(patch.hunks)[0]
+        # Find the first "+" line (LINE2 addition) and its paired "-" line
+        plus_indices = [
+            i for i, line in enumerate(hunk.lines) if line.origin == "+"
+        ]
+        minus_indices = [
+            i for i, line in enumerate(hunk.lines) if line.origin == "-"
+        ]
+        assert len(plus_indices) >= 2
+        assert len(minus_indices) >= 2
+
+        # Discard only the first modification (line2 -> LINE2)
+        engine.discard_lines("multi.txt", 0, {minus_indices[0], plus_indices[0]})
+
+        content = (Path(multiline_repo) / "multi.txt").read_text()
+        # First change should be reverted (line2 restored)
+        assert "line2" in content
+        assert "LINE2" not in content
+        # Second change should remain (LINE4 still present)
+        assert "LINE4" in content
+        assert "line4" not in content.replace("LINE4", "")
+
+    def test_discard_lines_invalid_hunk(self, multiline_repo):
+        """Discarding lines with an out-of-range hunk should raise."""
+        repo = pygit2.Repository(multiline_repo)
+        engine = StagingEngine(repo)
+
+        with pytest.raises(StagingError, match="out of range"):
+            engine.discard_lines("multi.txt", 99, {0})
+
+
 class TestDiscardFile:
     """Tests for discarding working directory changes."""
 

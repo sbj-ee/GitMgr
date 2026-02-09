@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QSettings, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -67,12 +67,16 @@ class CommitPanel(QWidget):
         actions.addStretch()
 
         self._commit_btn = QPushButton("Commit")
+        self._commit_btn.setToolTip("Commit (Ctrl+Enter)")
         self._commit_btn.setEnabled(False)
         self._commit_btn.setDefault(True)
         self._commit_btn.clicked.connect(self._on_commit)
         actions.addWidget(self._commit_btn)
 
         layout.addLayout(actions)
+
+        # Ctrl+Enter shortcut to commit from the message editor
+        self._message_edit.installEventFilter(self)
 
     def _load_message_history(self):
         """Load recent commit messages from QSettings."""
@@ -96,6 +100,18 @@ class CommitPanel(QWidget):
         messages = messages[:MAX_MESSAGE_HISTORY]
         settings.setValue("commit_messages", messages)
         self._load_message_history()
+
+    def eventFilter(self, obj, event):
+        """Intercept Ctrl+Enter in the message editor to trigger commit."""
+        if (
+            obj is self._message_edit
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+        ):
+            self._on_commit()
+            return True
+        return super().eventFilter(obj, event)
 
     @Slot(int)
     def _on_history_selected(self, index: int):

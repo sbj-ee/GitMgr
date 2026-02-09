@@ -10,6 +10,49 @@ from gitmgr.constants import APP_NAME, ORG_NAME
 from gitmgr.views.main_window import MainWindow
 
 
+def _set_macos_process_name(name: str):
+    """Set the macOS menu bar application name via Objective-C runtime."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import ctypes
+        import ctypes.util
+
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.objc_msgSend.restype = ctypes.c_void_p
+        objc.objc_msgSend.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+
+        NSBundle = objc.objc_getClass(b"NSBundle")
+        sel_main = objc.sel_registerName(b"mainBundle")
+        sel_info = objc.sel_registerName(b"infoDictionary")
+        bundle = objc.objc_msgSend(NSBundle, sel_main)
+        info = objc.objc_msgSend(bundle, sel_info)
+
+        sel_set = objc.sel_registerName(b"setObject:forKey:")
+        objc.objc_msgSend.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p,
+        ]
+
+        NSString = objc.objc_getClass(b"NSString")
+        sel_str = objc.sel_registerName(b"stringWithUTF8String:")
+        objc.objc_msgSend.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p,
+        ]
+        ns_name = objc.objc_msgSend(NSString, sel_str, name.encode())
+        ns_key = objc.objc_msgSend(NSString, sel_str, b"CFBundleName")
+
+        objc.objc_msgSend.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        objc.objc_msgSend(info, sel_set, ns_name, ns_key)
+    except Exception:
+        pass
+
+
 def setup_logging():
     """Configure loguru for the application."""
     logger.remove()
@@ -24,6 +67,9 @@ def main():
     """Application entry point."""
     setup_logging()
     logger.info("Starting {}", APP_NAME)
+
+    # Set macOS menu bar name (must be before QApplication)
+    _set_macos_process_name(APP_NAME)
 
     # Enable high-DPI scaling (must be set before QApplication)
     QApplication.setHighDpiScaleFactorRoundingPolicy(

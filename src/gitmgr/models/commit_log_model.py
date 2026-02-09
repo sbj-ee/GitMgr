@@ -7,12 +7,11 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from gitmgr.core.datatypes import CommitInfo
 
 # Column definitions
-COLUMNS = ["Graph", "Message", "Author", "Date", "SHA"]
+COLUMNS = ["Description", "Author", "Date", "SHA"]
 COL_GRAPH = 0
-COL_MESSAGE = 1
-COL_AUTHOR = 2
-COL_DATE = 3
-COL_SHA = 4
+COL_AUTHOR = 1
+COL_DATE = 2
+COL_SHA = 3
 
 
 class CommitLogRole:
@@ -80,9 +79,7 @@ class CommitLogModel(QAbstractTableModel):
 
         if role == Qt.ItemDataRole.DisplayRole:
             if col == COL_GRAPH:
-                return ""  # Graph is drawn by delegate
-            if col == COL_MESSAGE:
-                return commit.summary
+                return commit.summary  # Delegate draws graph + this text
             if col == COL_AUTHOR:
                 return commit.author_name
             if col == COL_DATE:
@@ -91,7 +88,7 @@ class CommitLogModel(QAbstractTableModel):
                 return commit.short_oid
 
         if role == Qt.ItemDataRole.ToolTipRole:
-            if col == COL_MESSAGE:
+            if col == COL_GRAPH:
                 return commit.message
             if col == COL_SHA:
                 return commit.oid

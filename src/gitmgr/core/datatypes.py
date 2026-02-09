@@ -169,6 +169,8 @@ class GraphNode:
     commit: CommitInfo
     column: int
     parent_columns: list[int] = field(default_factory=list)
+    incoming_lanes: tuple[int, ...] = ()  # active lane columns entering from above
+    outgoing_lanes: tuple[int, ...] = ()  # active lane columns leaving below
     is_branch_tip: bool = False
     branch_name: Optional[str] = None
 

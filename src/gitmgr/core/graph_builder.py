@@ -32,6 +32,9 @@ class GraphBuilder:
             3. For the first parent, keep the same lane (straight line down).
             4. For additional parents (merges), allocate or find lanes.
             5. If a lane is no longer needed, free it.
+
+        Lane allocation prefers slots adjacent to the current node's
+        column to minimize visual crossings.
         """
         if not commits:
             return []
@@ -43,10 +46,15 @@ class GraphBuilder:
         for commit in commits:
             oid = commit.oid
 
+            # Snapshot incoming lanes (active before processing this commit)
+            incoming = tuple(
+                i for i, v in enumerate(active_lanes) if v is not None
+            )
+
             # Find the lane this commit should go in
             col = self._find_lane(active_lanes, oid)
             if col == -1:
-                col = self._allocate_lane(active_lanes)
+                col = self._allocate_lane_near(active_lanes, 0)
             active_lanes[col] = None  # This commit is now placed
 
             # Determine parent columns
@@ -57,10 +65,10 @@ class GraphBuilder:
                     active_lanes[col] = parent_oid
                     parent_columns.append(col)
                 else:
-                    # Merge parent: find existing lane or allocate new one
+                    # Merge parent: find existing lane or allocate near node
                     pcol = self._find_lane(active_lanes, parent_oid)
                     if pcol == -1:
-                        pcol = self._allocate_lane(active_lanes)
+                        pcol = self._allocate_lane_near(active_lanes, col)
                         active_lanes[pcol] = parent_oid
                     parent_columns.append(pcol)
 
@@ -68,15 +76,22 @@ class GraphBuilder:
             if not commit.parent_oids:
                 active_lanes[col] = None
 
+            # Snapshot outgoing lanes (active after processing this commit)
+            outgoing = tuple(
+                i for i, v in enumerate(active_lanes) if v is not None
+            )
+
             nodes.append(
                 GraphNode(
                     commit=commit,
                     column=col,
                     parent_columns=parent_columns,
+                    incoming_lanes=incoming,
+                    outgoing_lanes=outgoing,
                 )
             )
 
-            # Compact lanes: remove trailing None entries
+            # Compact: only remove trailing None entries to keep lane pool tight
             while active_lanes and active_lanes[-1] is None:
                 active_lanes.pop()
 
@@ -89,11 +104,16 @@ class GraphBuilder:
                 return i
         return -1
 
-    def _allocate_lane(self, lanes: list[str | None]) -> int:
-        """Allocate a free lane, reusing empty slots if possible."""
-        for i, lane_oid in enumerate(lanes):
-            if lane_oid is None:
-                return i
-        # No free slot - add a new one
+    def _allocate_lane_near(self, lanes: list[str | None], target: int) -> int:
+        """Allocate a free lane, preferring slots closest to target column.
+
+        This minimizes visual line crossings by keeping related branches
+        close together in the graph.
+        """
+        free = [i for i, v in enumerate(lanes) if v is None]
+        if free:
+            # Pick the free slot closest to the target column
+            return min(free, key=lambda i: abs(i - target))
+        # No free slot — append a new one
         lanes.append(None)
         return len(lanes) - 1

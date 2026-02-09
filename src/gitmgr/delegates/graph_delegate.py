@@ -1,45 +1,75 @@
-"""Custom delegate for painting the commit graph in the history view."""
+"""Custom delegate for painting the commit graph inline with the message."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QModelIndex, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem
+from PySide6.QtCore import QModelIndex, QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from gitmgr.core.datatypes import GraphNode
 
-# Color palette for branch lanes
+# Color palette for branch lanes (Tower-inspired muted tones)
 LANE_COLORS = [
-    QColor("#0366d6"),  # blue
-    QColor("#28a745"),  # green
-    QColor("#d73a49"),  # red
-    QColor("#6f42c1"),  # purple
-    QColor("#e36209"),  # orange
-    QColor("#005cc5"),  # dark blue
-    QColor("#22863a"),  # dark green
-    QColor("#cb2431"),  # dark red
+    QColor("#4078c0"),  # blue
+    QColor("#6cc644"),  # green
+    QColor("#bd2c00"),  # red
+    QColor("#6e5494"),  # purple
+    QColor("#c9510c"),  # orange
+    QColor("#0086b3"),  # teal
+    QColor("#795da3"),  # violet
+    QColor("#183691"),  # dark blue
 ]
 
-LANE_WIDTH = 16
-NODE_RADIUS = 4
+LANE_WIDTH = 18
+NODE_RADIUS = 5
+LINE_WIDTH = 2.0
+GRAPH_PADDING = 8  # padding between graph and text
 
 
-class GraphDelegate(QStyledItemDelegate):
-    """Paints the commit graph lanes and nodes.
+class GraphMessageDelegate(QStyledItemDelegate):
+    """Paints the commit graph inline with the message text.
 
-    Requires the model to provide GraphNode via a custom role.
+    The graph lanes are drawn at the left of the cell, and the commit
+    message text starts immediately after the graph area.  This avoids
+    a fixed-width graph column that can't adapt to branch depth.
     """
 
-    def __init__(self, graph_nodes: list[GraphNode] | None = None, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._nodes: list[GraphNode] = graph_nodes or []
+        self._nodes: list[GraphNode] = []
+        self._max_graph_width: int = 0
 
     def set_graph_nodes(self, nodes: list[GraphNode]):
-        """Update the graph data."""
+        """Update the graph data and recompute the max width."""
         self._nodes = nodes
+        self._max_graph_width = self._compute_max_graph_width()
+
+    def _compute_max_graph_width(self) -> int:
+        """Compute a consistent graph width from the max lane used."""
+        if not self._nodes:
+            return 0
+        max_col = 0
+        for node in self._nodes:
+            max_col = max(max_col, node.column)
+            for c in node.parent_columns:
+                max_col = max(max_col, c)
+            for c in node.incoming_lanes:
+                max_col = max(max_col, c)
+            for c in node.outgoing_lanes:
+                max_col = max(max_col, c)
+        return (max_col + 1) * LANE_WIDTH + GRAPH_PADDING
+
+    @property
+    def graph_width(self) -> int:
+        """The pixel width used by the graph area."""
+        return self._max_graph_width
+
+    def _lane_x(self, left: float, col: int) -> float:
+        """Get the x center coordinate for a lane column."""
+        return left + col * LANE_WIDTH + LANE_WIDTH // 2 + 4
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
-        """Paint the graph cell."""
+        """Paint graph + message text in one cell."""
         row = index.row()
         if row >= len(self._nodes):
             super().paint(painter, option, index)
@@ -48,54 +78,100 @@ class GraphDelegate(QStyledItemDelegate):
         node = self._nodes[row]
         rect = option.rect
         painter.save()
+        painter.setClipRect(rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
-        # Draw selected/hover background
-        if option.state & QStyleOptionViewItem.StateFlag.State_Selected:
+        # Background for selection
+        if option.state & QStyle.StateFlag.State_Selected:
             painter.fillRect(rect, option.palette.highlight())
 
-        mid_y = rect.center().y()
+        gw = self._max_graph_width
+        left = float(rect.left())
+        mid_y = float(rect.center().y())
+        top_y = float(rect.top())
+        bot_y = float(rect.bottom())
+        incoming = set(node.incoming_lanes)
+        outgoing = set(node.outgoing_lanes)
 
-        # Draw edges to parent columns
+        # ── Graph drawing ────────────────────────────────────────────
+
+        # 1. Through-lines: lanes continuing straight through this row
+        through = (incoming & outgoing) - {node.column}
+        for col in through:
+            color = LANE_COLORS[col % len(LANE_COLORS)]
+            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            x = self._lane_x(left, col)
+            painter.drawLine(QPointF(x, top_y), QPointF(x, bot_y))
+
+        # 2. Incoming line to this node from above
+        if node.column in incoming:
+            color = LANE_COLORS[node.column % len(LANE_COLORS)]
+            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            x = self._lane_x(left, node.column)
+            painter.drawLine(QPointF(x, top_y), QPointF(x, mid_y))
+
+        # 3. Outgoing lines from node to parent lanes
         for pcol in node.parent_columns:
             color = LANE_COLORS[pcol % len(LANE_COLORS)]
-            pen = QPen(color, 2)
-            painter.setPen(pen)
-
-            x1 = rect.left() + node.column * LANE_WIDTH + LANE_WIDTH // 2
-            x2 = rect.left() + pcol * LANE_WIDTH + LANE_WIDTH // 2
-
+            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            x_node = self._lane_x(left, node.column)
+            x_parent = self._lane_x(left, pcol)
             if node.column == pcol:
-                # Straight line down
-                painter.drawLine(x1, mid_y, x1, rect.bottom())
+                painter.drawLine(QPointF(x_node, mid_y), QPointF(x_node, bot_y))
             else:
-                # Diagonal line to parent lane
-                painter.drawLine(x1, mid_y, x2, rect.bottom())
+                path = QPainterPath()
+                path.moveTo(x_node, mid_y)
+                ctrl_y = mid_y + (bot_y - mid_y) * 0.5
+                path.cubicTo(x_node, ctrl_y, x_parent, ctrl_y, x_parent, bot_y)
+                painter.drawPath(path)
 
-        # Draw lines from above (continuation from parent row)
-        # This is handled by the row above drawing to its bottom
+        # 4. Incoming merge curves (lanes converging into this node)
+        for col in incoming - {node.column}:
+            if col not in outgoing and col not in through:
+                color = LANE_COLORS[col % len(LANE_COLORS)]
+                painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                x_from = self._lane_x(left, col)
+                x_to = self._lane_x(left, node.column)
+                path = QPainterPath()
+                path.moveTo(x_from, top_y)
+                ctrl_y = top_y + (mid_y - top_y) * 0.5
+                path.cubicTo(x_from, ctrl_y, x_to, ctrl_y, x_to, mid_y)
+                painter.drawPath(path)
 
-        # Draw the node circle
-        node_x = rect.left() + node.column * LANE_WIDTH + LANE_WIDTH // 2
+        # 5. Node circle (ring: white center, colored border)
+        node_x = self._lane_x(left, node.column)
         color = LANE_COLORS[node.column % len(LANE_COLORS)]
-        painter.setPen(QPen(color, 2))
-        painter.setBrush(color)
-        painter.drawEllipse(
-            node_x - NODE_RADIUS,
-            mid_y - NODE_RADIUS,
-            NODE_RADIUS * 2,
-            NODE_RADIUS * 2,
+        painter.setPen(QPen(color, 2.5))
+        painter.setBrush(QColor(255, 255, 255))
+        painter.drawEllipse(QPointF(node_x, mid_y), NODE_RADIUS, NODE_RADIUS)
+
+        # ── Message text ─────────────────────────────────────────────
+
+        text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+        text_left = rect.left() + gw
+        text_rect = QRectF(
+            text_left, rect.top(),
+            rect.right() - text_left, rect.height(),
+        )
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.setPen(option.palette.highlightedText().color())
+        else:
+            painter.setPen(option.palette.text().color())
+        painter.setFont(option.font)
+        painter.drawText(
+            text_rect,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            text,
         )
 
         painter.restore()
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        row = index.row()
-        if row < len(self._nodes):
-            # Width based on maximum column used
-            max_col = self._nodes[row].column
-            for pcol in self._nodes[row].parent_columns:
-                max_col = max(max_col, pcol)
-            width = (max_col + 2) * LANE_WIDTH
-            return QSize(max(width, 60), option.rect.height() or 24)
-        return QSize(60, 24)
+        # Base height from font, ensure enough for graph nodes
+        fm = QFontMetrics(option.font)
+        text_height = fm.height() + 6
+        return QSize(200, max(text_height, 26))
+
+
+# Keep the old name as an alias for backwards compatibility in tests
+GraphDelegate = GraphMessageDelegate

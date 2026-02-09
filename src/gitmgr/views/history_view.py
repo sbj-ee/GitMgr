@@ -14,11 +14,12 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import CommitInfo
+from gitmgr.core.graph_builder import GraphBuilder
+from gitmgr.delegates.graph_delegate import GraphDelegate
 from gitmgr.models.commit_log_model import (
     COL_AUTHOR,
     COL_DATE,
     COL_GRAPH,
-    COL_MESSAGE,
     COL_SHA,
     CommitLogModel,
     CommitLogRole,
@@ -61,14 +62,19 @@ class HistoryView(QWidget):
         self._table.verticalHeader().setVisible(False)
         self._table.setShowGrid(False)
 
-        # Column sizing
+        # Column sizing — all interactive, description absorbs remaining space
         header = self._table.horizontalHeader()
-        header.setSectionResizeMode(COL_GRAPH, QHeaderView.ResizeMode.Fixed)
-        header.resizeSection(COL_GRAPH, 80)
-        header.setSectionResizeMode(COL_MESSAGE, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_AUTHOR, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(COL_DATE, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(COL_SHA, QHeaderView.ResizeMode.ResizeToContents)
+        header.setStretchLastSection(False)
+        for col in range(header.count()):
+            header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+        header.resizeSection(COL_AUTHOR, 140)
+        header.resizeSection(COL_DATE, 140)
+        header.resizeSection(COL_SHA, 80)
+        self._stretch_description_column()
+
+        # Graph delegate for painting the DAG lane visualization
+        self._graph_delegate = GraphDelegate(parent=self)
+        self._table.setItemDelegateForColumn(COL_GRAPH, self._graph_delegate)
 
         self._table.clicked.connect(self._on_row_clicked)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -83,6 +89,26 @@ class HistoryView(QWidget):
         """Set the commit list."""
         self._model.set_commits(commits, has_more)
         self._header_label.setText(f"Commit History ({len(commits)} commits)")
+
+        # Build and set graph nodes for the delegate
+        graph_nodes = GraphBuilder().build_graph(commits)
+        self._graph_delegate.set_graph_nodes(graph_nodes)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._stretch_description_column()
+
+    def _stretch_description_column(self):
+        """Give the Description column all remaining horizontal space."""
+        header = self._table.horizontalHeader()
+        total = self._table.viewport().width()
+        used = sum(
+            header.sectionSize(c)
+            for c in range(header.count())
+            if c != COL_GRAPH
+        )
+        desc_width = max(total - used, 200)
+        header.resizeSection(COL_GRAPH, desc_width)
 
     @Slot()
     def _on_row_clicked(self, index):

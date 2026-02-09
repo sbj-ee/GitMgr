@@ -38,9 +38,12 @@ class HistoryView(QWidget):
     export_patch_requested = Signal(str)  # commit OID
     browse_commit_requested = Signal(str)  # commit OID
     file_history_requested = Signal(str)  # file path (from commit detail)
+    checkout_file_requested = Signal(str)  # commit OID
+    export_zip_requested = Signal(str)  # commit OID
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._file_filter: str | None = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -128,6 +131,18 @@ class HistoryView(QWidget):
                 return True
         return False
 
+    @property
+    def file_filter(self) -> str | None:
+        return self._file_filter
+
+    def set_file_filter(self, path: str | None):
+        """Filter display to show only commits affecting this file, or clear."""
+        self._file_filter = path
+        if path:
+            self._header_label.setText(f"History: {path}")
+        else:
+            self._header_label.setText("Commit History")
+
     @Slot()
     def _on_row_clicked(self, index):
         commit = self._model.commit_at(index.row())
@@ -160,6 +175,18 @@ class HistoryView(QWidget):
         browse_action = menu.addAction("Browse Files at This Commit")
         browse_action.triggered.connect(
             lambda: self.browse_commit_requested.emit(commit.oid)
+        )
+
+        menu.addSeparator()
+
+        checkout_action = menu.addAction("Checkout File from This Commit...")
+        checkout_action.triggered.connect(
+            lambda: self.checkout_file_requested.emit(commit.oid)
+        )
+
+        export_zip_action = menu.addAction("Export as ZIP Archive...")
+        export_zip_action.triggered.connect(
+            lambda: self.export_zip_requested.emit(commit.oid)
         )
 
         menu.exec(self._table.mapToGlobal(pos))

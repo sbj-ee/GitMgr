@@ -79,6 +79,12 @@ class CommitPanel(QWidget):
         self._amend_check.setToolTip("Amend the last commit")
         actions.addWidget(self._amend_check)
 
+        self._gitmoji_btn = QPushButton("😀")
+        self._gitmoji_btn.setFixedWidth(32)
+        self._gitmoji_btn.setToolTip("Insert gitmoji prefix")
+        self._gitmoji_btn.clicked.connect(self._on_show_gitmoji_picker)
+        actions.addWidget(self._gitmoji_btn)
+
         actions.addStretch()
 
         self._commit_btn = QPushButton("Commit")
@@ -149,6 +155,21 @@ class CommitPanel(QWidget):
             self._save_message_to_history(message)
             is_amend = self._amend_check.isChecked()
             self.commit_requested.emit(message, is_amend)
+
+    @Slot()
+    def _on_show_gitmoji_picker(self):
+        from gitmgr.views.gitmoji_picker import GitmojiPicker
+
+        picker = GitmojiPicker(self)
+        picker.emoji_selected.connect(self._on_gitmoji_selected)
+        picker.exec()
+
+    @Slot(str, str)
+    def _on_gitmoji_selected(self, emoji: str, code: str):
+        cursor = self._message_edit.textCursor()
+        cursor.movePosition(cursor.MoveOperation.Start)
+        cursor.insertText(f"{emoji} ")
+        self._message_edit.setTextCursor(cursor)
 
     def clear_message(self):
         """Clear the message editor after a successful commit."""

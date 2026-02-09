@@ -8,6 +8,7 @@ This module handles all staging operations against the git index:
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Optional
@@ -638,3 +639,83 @@ class StagingEngine:
         if not result.endswith("\n"):
             result += "\n"
         return result
+
+    def rename_file(self, old_path: str, new_path: str) -> None:
+        """Rename a file in workdir and update index."""
+        with self._lock:
+            workdir = self._repo.workdir
+            old_full = os.path.join(workdir, old_path)
+            new_full = os.path.join(workdir, new_path)
+            if not os.path.exists(old_full):
+                raise StagingError(f"File not found: {old_path}")
+            os.makedirs(os.path.dirname(new_full), exist_ok=True)
+            os.rename(old_full, new_full)
+            self._repo.index.read()
+            try:
+                self._repo.index.remove(old_path)
+            except (KeyError, OSError):
+                pass
+            self._repo.index.add(new_path)
+            self._repo.index.write()
+            logger.debug("Renamed {} -> {}", old_path, new_path)
+
+    def delete_file(self, path: str) -> None:
+        """Delete a file from workdir and index."""
+        with self._lock:
+            full_path = os.path.join(self._repo.workdir, path)
+            if os.path.exists(full_path):
+                os.remove(full_path)
+            self._repo.index.read()
+            try:
+                self._repo.index.remove(path)
+            except (KeyError, OSError):
+                pass
+            self._repo.index.write()
+            logger.debug("Deleted {}", path)
+
+    def untrack_file(self, path: str, add_to_gitignore: bool = False) -> None:
+        """Remove file from index but keep in workdir (git rm --cached)."""
+        with self._lock:
+            self._repo.index.read()
+            try:
+                self._repo.index.remove(path)
+            except (KeyError, OSError):
+                raise StagingError(f"File not tracked: {path}")
+            self._repo.index.write()
+            if add_to_gitignore:
+                gitignore = os.path.join(self._repo.workdir, ".gitignore")
+                with open(gitignore, "a") as f:
+                    f.write(f"\n{path}\n")
+            logger.debug("Untracked {}", path)
+
+    def checkout_file_at_commit(self, path: str, commit_oid: str) -> None:
+        """Restore a file from a specific commit to workdir + index."""
+        with self._lock:
+            commit = self._repo.get(commit_oid)
+            if commit is None:
+                raise StagingError(f"Commit not found: {commit_oid}")
+            tree = commit.peel(pygit2.Tree)
+            # Walk path components manually
+            parts = path.split("/")
+            current = tree
+            for part in parts[:-1]:
+                try:
+                    entry = current[part]
+                except KeyError:
+                    raise StagingError(f"Path not found in commit: {path}")
+                current = self._repo.get(entry.id)
+            try:
+                blob_entry = current[parts[-1]]
+            except KeyError:
+                raise StagingError(f"File not found in commit: {path}")
+            blob = self._repo.get(blob_entry.id)
+            # Write to workdir
+            full_path = os.path.join(self._repo.workdir, path)
+            os.makedirs(os.path.dirname(full_path), exist_ok=True)
+            with open(full_path, "wb") as f:
+                f.write(blob.data)
+            # Update index
+            self._repo.index.read()
+            self._repo.index.add(path)
+            self._repo.index.write()
+            logger.debug("Checked out {} from commit {}", path, commit_oid[:8])

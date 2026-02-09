@@ -538,5 +538,35 @@ class GitRepository:
 
     # ── Helpers ──────────────────────────────────────────────────────
 
+    def export_archive(self, oid: str, output_path: str) -> None:
+        """Export a commit tree as a ZIP archive.
+
+        Args:
+            oid: Commit OID to export.
+            output_path: Path to write .zip file.
+        """
+        import zipfile
+        commit = self._repo.get(oid)
+        if commit is None:
+            raise RepositoryError(f"Commit not found: {oid}")
+        tree = commit.peel(pygit2.Tree)
+
+        def _walk_tree(tree_obj, prefix=""):
+            entries = []
+            for entry in tree_obj:
+                path = f"{prefix}{entry.name}" if not prefix else f"{prefix}/{entry.name}"
+                obj = self._repo.get(entry.id)
+                if obj.type == pygit2.GIT_OBJECT_TREE:
+                    entries.extend(_walk_tree(obj, path))
+                elif obj.type == pygit2.GIT_OBJECT_BLOB:
+                    entries.append((path, obj.data))
+            return entries
+
+        file_entries = _walk_tree(tree)
+        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            for path, data in file_entries:
+                zf.writestr(path, data)
+        logger.debug("Exported archive {} ({} files)", output_path, len(file_entries))
+
     def __repr__(self) -> str:
         return f"GitRepository({self._path!r})"

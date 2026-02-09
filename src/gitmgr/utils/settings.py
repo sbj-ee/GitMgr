@@ -182,3 +182,27 @@ class SettingsManager:
     @stale_branch_threshold_days.setter
     def stale_branch_threshold_days(self, days: int):
         self._settings.setValue("branch/stale_threshold_days", days)
+
+    @property
+    def gpg_key_id(self) -> str:
+        return self._settings.value("commit/gpg_key_id", "")
+
+    @gpg_key_id.setter
+    def gpg_key_id(self, key_id: str):
+        self._settings.setValue("commit/gpg_key_id", key_id)
+
+    @property
+    def gpg_sign_commits(self) -> bool:
+        return self._settings.value("commit/gpg_sign", False, type=bool)
+
+    @gpg_sign_commits.setter
+    def gpg_sign_commits(self, enabled: bool):
+        self._settings.setValue("commit/gpg_sign", enabled)
+
+    @property
+    def snapshot_auto_cleanup_days(self) -> int:
+        return int(self._settings.value("snapshot/auto_cleanup_days", 30))
+
+    @snapshot_auto_cleanup_days.setter
+    def snapshot_auto_cleanup_days(self, days: int):
+        self._settings.setValue("snapshot/auto_cleanup_days", days)

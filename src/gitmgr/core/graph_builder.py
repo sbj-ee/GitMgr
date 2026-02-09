@@ -7,13 +7,17 @@ processes commits in topological order (newest first).
 
 from __future__ import annotations
 
-from gitmgr.core.datatypes import CommitInfo, GraphNode
+from gitmgr.core.datatypes import CommitInfo, GraphNode, RefLabel
 
 
 class GraphBuilder:
     """Builds lane assignments for commit graph visualization."""
 
-    def build_graph(self, commits: list[CommitInfo]) -> list[GraphNode]:
+    def build_graph(
+        self,
+        commits: list[CommitInfo],
+        ref_map: dict[str, list[RefLabel]] | None = None,
+    ) -> list[GraphNode]:
         """Assign lane positions to each commit.
 
         Args:
@@ -81,6 +85,8 @@ class GraphBuilder:
                 i for i, v in enumerate(active_lanes) if v is not None
             )
 
+            labels = ref_map.get(oid, []) if ref_map else []
+
             nodes.append(
                 GraphNode(
                     commit=commit,
@@ -88,6 +94,7 @@ class GraphBuilder:
                     parent_columns=parent_columns,
                     incoming_lanes=incoming,
                     outgoing_lanes=outgoing,
+                    ref_labels=labels,
                 )
             )
 

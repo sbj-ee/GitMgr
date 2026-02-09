@@ -162,6 +162,24 @@ class BlameLineInfo:
     orig_line_number: int
 
 
+class RefType(Enum):
+    """Type of reference label displayed on a commit node."""
+
+    LOCAL_BRANCH = auto()
+    REMOTE_BRANCH = auto()
+    TAG = auto()
+    HEAD = auto()
+
+
+@dataclass(frozen=True)
+class RefLabel:
+    """A reference label to display on a commit node."""
+
+    name: str
+    ref_type: RefType
+    is_head: bool = False  # True if this is the current HEAD branch
+
+
 @dataclass(frozen=True)
 class GraphNode:
     """A commit's position in the DAG visualization."""
@@ -171,8 +189,7 @@ class GraphNode:
     parent_columns: list[int] = field(default_factory=list)
     incoming_lanes: tuple[int, ...] = ()  # active lane columns entering from above
     outgoing_lanes: tuple[int, ...] = ()  # active lane columns leaving below
-    is_branch_tip: bool = False
-    branch_name: Optional[str] = None
+    ref_labels: list[RefLabel] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

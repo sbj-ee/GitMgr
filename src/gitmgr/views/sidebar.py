@@ -16,6 +16,11 @@ from PySide6.QtWidgets import (
 from gitmgr.core.datatypes import (
     BranchInfo, RemoteInfo, StashEntry, SubmoduleInfo, TagInfo,
 )
+from gitmgr.delegates.sidebar_delegate import (
+    AHEAD_ROLE,
+    BEHIND_ROLE,
+    SidebarBranchDelegate,
+)
 
 
 class Sidebar(QWidget):
@@ -69,6 +74,7 @@ class Sidebar(QWidget):
         self._tree.itemClicked.connect(self._on_item_clicked)
         self._tree.itemDoubleClicked.connect(self._on_item_double_clicked)
 
+        self._tree.setItemDelegate(SidebarBranchDelegate(self._tree))
         layout.addWidget(self._tree)
 
         # Create top-level sections
@@ -168,8 +174,10 @@ class Sidebar(QWidget):
                     tooltip = []
                     if branch.ahead:
                         tooltip.append(f"{branch.ahead} ahead")
+                        item.setData(0, AHEAD_ROLE, branch.ahead)
                     if branch.behind:
                         tooltip.append(f"{branch.behind} behind")
+                        item.setData(0, BEHIND_ROLE, branch.behind)
                     item.setToolTip(0, ", ".join(tooltip))
 
         for remote_name, rbranches in remote_groups.items():

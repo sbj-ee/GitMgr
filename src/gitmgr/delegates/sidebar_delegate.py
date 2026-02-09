@@ -1,0 +1,54 @@
+"""Custom delegate for sidebar branch items with ahead/behind badges."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QModelIndex, QRectF, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QPainter
+from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem
+
+# Custom data roles for ahead/behind counts
+AHEAD_ROLE = Qt.ItemDataRole.UserRole + 10
+BEHIND_ROLE = Qt.ItemDataRole.UserRole + 11
+
+BADGE_COLOR = QColor("#888888")  # muted gray for badge text
+
+
+class SidebarBranchDelegate(QStyledItemDelegate):
+    """Delegate that right-aligns ahead/behind badges on branch items."""
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
+        # Let the default painting handle background, selection, icon, text
+        super().paint(painter, option, index)
+
+        ahead = index.data(AHEAD_ROLE)
+        behind = index.data(BEHIND_ROLE)
+        if not ahead and not behind:
+            return
+
+        parts = []
+        if ahead:
+            parts.append(f"\u2191{ahead}")
+        if behind:
+            parts.append(f"\u2193{behind}")
+        badge_text = " ".join(parts)
+
+        painter.save()
+        fm = QFontMetrics(option.font)
+        painter.setFont(option.font)
+
+        badge_width = fm.horizontalAdvance(badge_text)
+        rect = option.rect
+        badge_rect = QRectF(
+            rect.right() - badge_width - 8,
+            rect.top(),
+            badge_width,
+            rect.height(),
+        )
+
+        painter.setPen(BADGE_COLOR)
+        painter.drawText(
+            badge_rect,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+            badge_text,
+        )
+        painter.restore()

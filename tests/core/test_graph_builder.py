@@ -4,7 +4,7 @@ import datetime
 
 import pytest
 
-from gitmgr.core.datatypes import CommitInfo, GraphNode
+from gitmgr.core.datatypes import CommitInfo, GraphNode, RefLabel, RefType
 from gitmgr.core.graph_builder import GraphBuilder
 
 
@@ -115,3 +115,38 @@ class TestGraphBuilder:
 
         assert nodes[0].commit.oid == "bbb"
         assert nodes[1].commit.oid == "aaa"
+
+    def test_ref_labels_default_empty(self):
+        commits = [_make_commit("aaa")]
+        builder = GraphBuilder()
+        nodes = builder.build_graph(commits)
+        assert nodes[0].ref_labels == []
+
+    def test_ref_labels_from_ref_map(self):
+        commits = [
+            _make_commit("bbb", "B", parent_oids=["aaa"]),
+            _make_commit("aaa", "A"),
+        ]
+        ref_map = {
+            "bbb": [
+                RefLabel("main", RefType.LOCAL_BRANCH, is_head=True),
+                RefLabel("v1.0", RefType.TAG),
+            ],
+        }
+        builder = GraphBuilder()
+        nodes = builder.build_graph(commits, ref_map=ref_map)
+
+        assert len(nodes[0].ref_labels) == 2
+        assert nodes[0].ref_labels[0].name == "main"
+        assert nodes[0].ref_labels[0].is_head is True
+        assert nodes[0].ref_labels[1].name == "v1.0"
+        assert nodes[0].ref_labels[1].ref_type == RefType.TAG
+        # Commit without labels
+        assert nodes[1].ref_labels == []
+
+    def test_ref_map_none_same_as_no_labels(self):
+        commits = [_make_commit("aaa")]
+        builder = GraphBuilder()
+        nodes_no_map = builder.build_graph(commits)
+        nodes_none = builder.build_graph(commits, ref_map=None)
+        assert nodes_no_map[0].ref_labels == nodes_none[0].ref_labels == []

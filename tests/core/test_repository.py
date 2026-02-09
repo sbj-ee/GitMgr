@@ -8,6 +8,7 @@ import pytest
 from gitmgr.core.datatypes import (
     BranchInfo,
     FileStatus,
+    RefType,
     RepositoryState,
 )
 from gitmgr.core.exceptions import RepositoryNotFoundError
@@ -164,6 +165,49 @@ class TestListBranches:
         head_branches = [b for b in branches if b.is_head]
         assert len(head_branches) == 1
         assert head_branches[0].name == "main"
+
+
+class TestBuildRefMap:
+    """Tests for build_ref_map()."""
+
+    def test_ref_map_has_head_branch(self, temp_repo):
+        repo = GitRepository(temp_repo)
+        ref_map = repo.build_ref_map()
+        # Should have at least one entry with is_head=True
+        found_head = False
+        for labels in ref_map.values():
+            for label in labels:
+                if label.is_head:
+                    found_head = True
+                    assert label.ref_type == RefType.LOCAL_BRANCH
+                    assert label.name == "main"
+        assert found_head
+
+    def test_ref_map_multiple_branches(self, temp_repo_with_branches):
+        repo = GitRepository(temp_repo_with_branches)
+        ref_map = repo.build_ref_map()
+        all_names = [
+            label.name
+            for labels in ref_map.values()
+            for label in labels
+        ]
+        assert "main" in all_names
+        assert "feature" in all_names
+
+    def test_ref_map_includes_tags(self, temp_repo):
+        repo = GitRepository(temp_repo)
+        # Create a tag
+        pygit2_repo = repo.pygit2_repo
+        pygit2_repo.references.create("refs/tags/v1.0", pygit2_repo.head.target)
+        ref_map = repo.build_ref_map()
+        tag_labels = [
+            label
+            for labels in ref_map.values()
+            for label in labels
+            if label.ref_type == RefType.TAG
+        ]
+        assert len(tag_labels) == 1
+        assert tag_labels[0].name == "v1.0"
 
 
 class TestListRemotes:

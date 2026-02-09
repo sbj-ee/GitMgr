@@ -29,7 +29,13 @@ class LogWorker(BaseWorker):
         )
         has_more = len(commits) >= self._max_count
 
+        # Build ref map for label display on the graph
+        from gitmgr.core.repository import GitRepository
+        git_repo = GitRepository(self._repo_path)
+        ref_map = git_repo.build_ref_map()
+
         return {
             "commits": commits,
             "has_more": has_more,
+            "ref_map": ref_map,
         }

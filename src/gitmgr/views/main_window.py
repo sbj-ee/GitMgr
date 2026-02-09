@@ -588,7 +588,8 @@ class MainWindow(QMainWindow):
         """Handle history load completion."""
         commits = result["commits"]
         has_more = result["has_more"]
-        self._history_view.set_commits(commits, has_more)
+        ref_map = result.get("ref_map")
+        self._history_view.set_commits(commits, has_more, ref_map=ref_map)
 
     @Slot(object)
     def _on_commit_selected(self, commit: CommitInfo):

@@ -6,7 +6,7 @@ from PySide6.QtCore import QModelIndex, QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
-from gitmgr.core.datatypes import GraphNode
+from gitmgr.core.datatypes import GraphNode, RefLabel, RefType
 
 # Color palette for branch lanes (Tower-inspired muted tones)
 LANE_COLORS = [
@@ -24,6 +24,22 @@ LANE_WIDTH = 18
 NODE_RADIUS = 5
 LINE_WIDTH = 2.0
 GRAPH_PADDING = 8  # padding between graph and text
+
+# Ref label pill styling
+PILL_HEIGHT = 16
+PILL_HPAD = 5       # horizontal text padding inside pill
+PILL_SPACING = 4    # gap between consecutive pills
+PILL_RADIUS = 3     # rounded rectangle corner radius
+
+# Colors for ref label types
+PILL_COLORS = {
+    RefType.LOCAL_BRANCH: QColor("#4078c0"),   # blue
+    RefType.REMOTE_BRANCH: QColor("#6e5494"),  # purple
+    RefType.TAG: QColor("#e8a230"),            # amber
+    RefType.HEAD: QColor("#28a745"),           # green
+}
+PILL_HEAD_COLOR = QColor("#28a745")            # green for HEAD branch
+PILL_TEXT_COLOR = QColor(255, 255, 255)        # white text on filled pills
 
 
 class GraphMessageDelegate(QStyledItemDelegate):
@@ -145,10 +161,19 @@ class GraphMessageDelegate(QStyledItemDelegate):
         painter.setBrush(QColor(255, 255, 255))
         painter.drawEllipse(QPointF(node_x, mid_y), NODE_RADIUS, NODE_RADIUS)
 
+        # ── Ref label pills ───────────────────────────────────────────
+
+        pill_x = rect.left() + gw
+        pill_width = 0
+        if node.ref_labels:
+            fm = QFontMetrics(option.font)
+            pill_width = self._measure_pills(node.ref_labels, fm)
+            self._draw_pills(painter, node.ref_labels, pill_x, mid_y, fm)
+
         # ── Message text ─────────────────────────────────────────────
 
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
-        text_left = rect.left() + gw
+        text_left = rect.left() + gw + pill_width
         text_rect = QRectF(
             text_left, rect.top(),
             rect.right() - text_left, rect.height(),
@@ -165,6 +190,52 @@ class GraphMessageDelegate(QStyledItemDelegate):
         )
 
         painter.restore()
+
+    def _measure_pills(self, labels: list[RefLabel], fm: QFontMetrics) -> int:
+        """Return the total pixel width needed for all ref label pills."""
+        total = 0
+        for label in labels:
+            text_w = fm.horizontalAdvance(label.name)
+            total += text_w + PILL_HPAD * 2 + PILL_SPACING
+        return total
+
+    def _draw_pills(
+        self,
+        painter: QPainter,
+        labels: list[RefLabel],
+        x: float,
+        y_center: float,
+        fm: QFontMetrics,
+    ):
+        """Draw ref label pills starting at x, centered on y_center."""
+        for label in labels:
+            bg = PILL_HEAD_COLOR if label.is_head else PILL_COLORS.get(
+                label.ref_type, PILL_COLORS[RefType.LOCAL_BRANCH]
+            )
+            text_w = fm.horizontalAdvance(label.name)
+            pill_w = text_w + PILL_HPAD * 2
+            pill_rect = QRectF(x, y_center - PILL_HEIGHT / 2, pill_w, PILL_HEIGHT)
+
+            if label.ref_type == RefType.TAG:
+                # Outlined pill for tags
+                painter.setPen(QPen(bg, 1.5))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(pill_rect, PILL_RADIUS, PILL_RADIUS)
+                painter.setPen(bg)
+            else:
+                # Filled pill for branches
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bg)
+                painter.drawRoundedRect(pill_rect, PILL_RADIUS, PILL_RADIUS)
+                painter.setPen(PILL_TEXT_COLOR)
+
+            text_rect = QRectF(x + PILL_HPAD, pill_rect.top(), text_w, PILL_HEIGHT)
+            painter.drawText(
+                text_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                label.name,
+            )
+            x += pill_w + PILL_SPACING
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         # Base height from font, ensure enough for graph nodes

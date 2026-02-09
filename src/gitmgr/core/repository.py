@@ -21,6 +21,8 @@ from gitmgr.core.datatypes import (
     CommitInfo,
     FileEntry,
     FileStatus,
+    RefLabel,
+    RefType,
     RemoteInfo,
     RepositoryState,
     StashEntry,
@@ -331,6 +333,69 @@ class GitRepository:
                 )
             )
         return tags
+
+    # ── Ref map (for graph labels) ──────────────────────────────────
+
+    def build_ref_map(self) -> dict[str, list[RefLabel]]:
+        """Build a mapping from commit OID to reference labels.
+
+        Returns a dict where keys are hex OID strings and values are
+        lists of RefLabel for branches and tags pointing at that commit.
+        """
+        ref_map: dict[str, list[RefLabel]] = {}
+        head_name = self.head_branch_name
+
+        # Local branches
+        for name in self._repo.branches.local:
+            branch = self._repo.branches[name]
+            oid = str(branch.target)
+            label = RefLabel(
+                name=name,
+                ref_type=RefType.LOCAL_BRANCH,
+                is_head=(name == head_name),
+            )
+            ref_map.setdefault(oid, []).append(label)
+
+        # Remote branches
+        for name in self._repo.branches.remote:
+            branch = self._repo.branches[name]
+            oid = str(branch.target)
+            label = RefLabel(
+                name=name,
+                ref_type=RefType.REMOTE_BRANCH,
+            )
+            ref_map.setdefault(oid, []).append(label)
+
+        # Tags
+        for ref_name in self._repo.references:
+            if not ref_name.startswith("refs/tags/"):
+                continue
+            tag_name = ref_name[len("refs/tags/"):]
+            ref = self._repo.references[ref_name]
+            target = ref.peel()
+            oid = str(target.id)
+            label = RefLabel(name=tag_name, ref_type=RefType.TAG)
+            ref_map.setdefault(oid, []).append(label)
+
+        # Detached HEAD
+        if self.head_is_detached and self.head_oid:
+            label = RefLabel(name="HEAD", ref_type=RefType.HEAD, is_head=True)
+            ref_map.setdefault(self.head_oid, []).append(label)
+
+        # Sort: HEAD first, then local, remote, tags
+        def _sort_key(lbl: RefLabel) -> tuple:
+            type_order = {
+                RefType.HEAD: 0,
+                RefType.LOCAL_BRANCH: 1,
+                RefType.REMOTE_BRANCH: 2,
+                RefType.TAG: 3,
+            }
+            return (0 if lbl.is_head else 1, type_order.get(lbl.ref_type, 9), lbl.name)
+
+        for oid in ref_map:
+            ref_map[oid].sort(key=_sort_key)
+
+        return ref_map
 
     # ── Stashes ──────────────────────────────────────────────────────
 

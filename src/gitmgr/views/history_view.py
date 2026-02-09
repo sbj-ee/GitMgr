@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitmgr.core.datatypes import CommitInfo
+from gitmgr.core.datatypes import CommitInfo, RefLabel
 from gitmgr.core.graph_builder import GraphBuilder
 from gitmgr.delegates.graph_delegate import GraphDelegate
 from gitmgr.models.commit_log_model import (
@@ -85,13 +85,18 @@ class HistoryView(QWidget):
     def model(self) -> CommitLogModel:
         return self._model
 
-    def set_commits(self, commits: list[CommitInfo], has_more: bool = False):
+    def set_commits(
+        self,
+        commits: list[CommitInfo],
+        has_more: bool = False,
+        ref_map: dict[str, list[RefLabel]] | None = None,
+    ):
         """Set the commit list."""
         self._model.set_commits(commits, has_more)
         self._header_label.setText(f"Commit History ({len(commits)} commits)")
 
         # Build and set graph nodes for the delegate
-        graph_nodes = GraphBuilder().build_graph(commits)
+        graph_nodes = GraphBuilder().build_graph(commits, ref_map=ref_map)
         self._graph_delegate.set_graph_nodes(graph_nodes)
 
     def resizeEvent(self, event):

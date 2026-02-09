@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
+    QLineEdit,
     QMenu,
     QTreeWidget,
     QTreeWidgetItem,
@@ -88,6 +90,7 @@ class Sidebar(QWidget):
     tag_export_zip_requested = Signal(str)  # tag name
     branch_rename_requested = Signal(str)  # branch name
     branch_merge_drag_requested = Signal(str, str)  # source, target
+    branch_set_upstream_requested = Signal(str)  # branch name
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -96,6 +99,14 @@ class Sidebar(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+
+        # Branch filter
+        self._branch_filter = QLineEdit()
+        self._branch_filter.setPlaceholderText("Filter branches...")
+        self._branch_filter.setClearButtonEnabled(True)
+        self._branch_filter.textChanged.connect(self._on_branch_filter_changed)
+        self._branch_filter.hide()
+        layout.addWidget(self._branch_filter)
 
         self._tree = _BranchDropTree()
         self._tree.setHeaderHidden(True)
@@ -372,9 +383,17 @@ class Sidebar(QWidget):
                 lambda: self.show_branch_in_history.emit(branch_name)
             )
             menu.addSeparator()
+            upstream_action = menu.addAction("Set Upstream...")
+            upstream_action.triggered.connect(
+                lambda: self.branch_set_upstream_requested.emit(branch_name)
+            )
             rename_action = menu.addAction(f"Rename '{branch_name}'...")
             rename_action.triggered.connect(
                 lambda: self.branch_rename_requested.emit(branch_name)
+            )
+            copy_action = menu.addAction("Copy Name")
+            copy_action.triggered.connect(
+                lambda: QApplication.clipboard().setText(branch_name)
             )
             delete_action = menu.addAction(f"Delete '{branch_name}'")
             delete_action.triggered.connect(
@@ -383,6 +402,10 @@ class Sidebar(QWidget):
 
         elif data.startswith("tag:"):
             tag_name = data[len("tag:"):]
+            copy_tag_action = menu.addAction("Copy Name")
+            copy_tag_action.triggered.connect(
+                lambda: QApplication.clipboard().setText(tag_name)
+            )
             delete_action = menu.addAction(f"Delete Tag '{tag_name}'")
             delete_action.triggered.connect(
                 lambda: self.tag_delete_requested.emit(tag_name)
@@ -425,3 +448,23 @@ class Sidebar(QWidget):
 
         if menu.actions():
             menu.exec(self._tree.mapToGlobal(pos))
+
+    def toggle_branch_filter(self):
+        """Toggle visibility of the branch filter box."""
+        visible = not self._branch_filter.isVisible()
+        self._branch_filter.setVisible(visible)
+        if visible:
+            self._branch_filter.setFocus()
+        else:
+            self._branch_filter.clear()
+
+    @Slot(str)
+    def _on_branch_filter_changed(self, text: str):
+        """Filter visible branches by substring match."""
+        text_lower = text.lower()
+        for i in range(self._local_item.childCount()):
+            item = self._local_item.child(i)
+            if not text_lower:
+                item.setHidden(False)
+            else:
+                item.setHidden(text_lower not in item.text(0).lower())

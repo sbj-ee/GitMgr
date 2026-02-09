@@ -16,6 +16,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+# Mode constants for palette search behavior
+MODE_COMMAND = "command"
+MODE_BRANCH = "branch"
+MODE_COMMIT = "commit"
+MODE_FILE = "file"
+
 
 @dataclass
 class PaletteCommand:
@@ -30,21 +36,37 @@ class PaletteCommand:
 
 
 class CommandPalette(QDialog):
-    """Quick action launcher with fuzzy matching.
+    """Quick action launcher with fuzzy matching and multi-mode search.
 
     Activated via Cmd/Ctrl+Shift+P. Shows a filterable list of
     all registered commands and executes the selected one.
 
+    Mode prefixes:
+        (none) or ``>``: Command actions (default)
+        ``@``: Branch/tag search
+        ``#``: Commit message search
+        ``:``: Working tree file path search
+
     Signals:
         command_executed(str): Emitted with command name after execution.
+        branch_selected(str): Emitted with branch name when selected.
+        commit_selected(str): Emitted with commit OID when selected.
+        file_selected(str): Emitted with file path when selected.
     """
 
     command_executed = Signal(str)
+    branch_selected = Signal(str)
+    commit_selected = Signal(str)
+    file_selected = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._commands: list[PaletteCommand] = []
         self._has_repo = False
+        self._branches: list[str] = []
+        self._commits: list[tuple[str, str]] = []
+        self._files: list[str] = []
+        self._mode = MODE_COMMAND
         self._setup_ui()
 
     def _setup_ui(self):
@@ -70,6 +92,14 @@ class CommandPalette(QDialog):
         )
         self._input.textChanged.connect(self._on_filter_changed)
         layout.addWidget(self._input)
+
+        # Mode indicator label
+        self._mode_label = QLabel("")
+        self._mode_label.setStyleSheet(
+            "color: #6a737d; font-size: 11px; font-weight: bold; padding: 2px 4px;"
+        )
+        self._mode_label.hide()
+        layout.addWidget(self._mode_label)
 
         # Results list
         self._list = QListWidget()
@@ -104,9 +134,23 @@ class CommandPalette(QDialog):
         """Update whether a repository is currently open."""
         self._has_repo = has_repo
 
+    def set_branches(self, branches: list[str]):
+        """Set branch/tag names for @ mode."""
+        self._branches = branches
+
+    def set_commits(self, commits: list[tuple[str, str]]):
+        """Set commit (oid, message) pairs for # mode."""
+        self._commits = commits
+
+    def set_files(self, files: list[str]):
+        """Set working tree file paths for : mode."""
+        self._files = files
+
     def show_palette(self):
         """Show the palette, centered on the parent window."""
         self._input.clear()
+        self._mode = MODE_COMMAND
+        self._mode_label.hide()
         self._populate_list("")
         self._list.setCurrentRow(0)
 
@@ -143,8 +187,28 @@ class CommandPalette(QDialog):
 
     @Slot(str)
     def _on_filter_changed(self, text: str):
-        """Filter commands by query text."""
-        self._populate_list(text)
+        """Filter results based on query text and mode prefix."""
+        if text.startswith("@"):
+            self._mode = MODE_BRANCH
+            self._mode_label.setText("Branches & Tags")
+            self._mode_label.show()
+            self._populate_branches(text[1:].strip())
+        elif text.startswith("#"):
+            self._mode = MODE_COMMIT
+            self._mode_label.setText("Commits")
+            self._mode_label.show()
+            self._populate_commits(text[1:].strip())
+        elif text.startswith(":"):
+            self._mode = MODE_FILE
+            self._mode_label.setText("Files")
+            self._mode_label.show()
+            self._populate_files(text[1:].strip())
+        else:
+            self._mode = MODE_COMMAND
+            self._mode_label.hide()
+            query = text.lstrip(">").strip()
+            self._populate_list(query)
+
         if self._list.count() > 0:
             self._list.setCurrentRow(0)
 
@@ -180,6 +244,37 @@ class CommandPalette(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, cmd)
             self._list.addItem(item)
 
+    def _populate_branches(self, query: str):
+        """Populate the list with matching branch/tag names."""
+        self._list.clear()
+        query_lower = query.lower()
+        for name in self._branches:
+            if not query_lower or query_lower in name.lower():
+                item = QListWidgetItem(name)
+                item.setData(Qt.ItemDataRole.UserRole, ("branch", name))
+                self._list.addItem(item)
+
+    def _populate_commits(self, query: str):
+        """Populate the list with matching commits."""
+        self._list.clear()
+        query_lower = query.lower()
+        for oid, message in self._commits[:200]:
+            if not query_lower or query_lower in message.lower() or query_lower in oid.lower():
+                label = f"{oid[:8]}  {message[:80]}"
+                item = QListWidgetItem(label)
+                item.setData(Qt.ItemDataRole.UserRole, ("commit", oid))
+                self._list.addItem(item)
+
+    def _populate_files(self, query: str):
+        """Populate the list with matching file paths."""
+        self._list.clear()
+        query_lower = query.lower()
+        for path in self._files:
+            if not query_lower or query_lower in path.lower():
+                item = QListWidgetItem(path)
+                item.setData(Qt.ItemDataRole.UserRole, ("file", path))
+                self._list.addItem(item)
+
     @staticmethod
     def _fuzzy_score(query: str, target: str) -> int:
         """Simple fuzzy matching score. Returns -1 if no match.
@@ -206,9 +301,18 @@ class CommandPalette(QDialog):
 
     @Slot(QListWidgetItem)
     def _on_item_activated(self, item: QListWidgetItem):
-        """Execute the selected command."""
-        cmd = item.data(Qt.ItemDataRole.UserRole)
-        if cmd and isinstance(cmd, PaletteCommand):
+        """Execute the selected command or emit the appropriate signal."""
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(data, PaletteCommand):
             self.close()
-            cmd.callback()
-            self.command_executed.emit(cmd.name)
+            data.callback()
+            self.command_executed.emit(data.name)
+        elif isinstance(data, tuple):
+            kind, value = data
+            self.close()
+            if kind == "branch":
+                self.branch_selected.emit(value)
+            elif kind == "commit":
+                self.commit_selected.emit(value)
+            elif kind == "file":
+                self.file_selected.emit(value)

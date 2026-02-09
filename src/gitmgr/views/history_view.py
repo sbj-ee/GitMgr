@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import QSortFilterProxyModel, QTimer, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMenu,
+    QPushButton,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -44,6 +47,7 @@ class HistoryView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._file_filter: str | None = None
+        self._all_commits: list[CommitInfo] = []
         self._setup_ui()
 
     def _setup_ui(self):
@@ -53,6 +57,32 @@ class HistoryView(QWidget):
         self._header_label = QLabel("Commit History")
         self._header_label.setStyleSheet("font-weight: bold; padding: 4px;")
         layout.addWidget(self._header_label)
+
+        # Inline filter bar (hidden by default)
+        self._filter_bar = QWidget()
+        filter_layout = QHBoxLayout(self._filter_bar)
+        filter_layout.setContentsMargins(4, 2, 4, 2)
+        self._filter_input = QLineEdit()
+        self._filter_input.setPlaceholderText("Filter by message, author, or SHA...")
+        self._filter_input.setClearButtonEnabled(True)
+        self._filter_input.textChanged.connect(self._on_filter_text_changed)
+        filter_layout.addWidget(self._filter_input)
+        self._filter_count = QLabel("")
+        self._filter_count.setStyleSheet("color: #6a737d; font-size: 11px;")
+        filter_layout.addWidget(self._filter_count)
+        close_btn = QPushButton("X")
+        close_btn.setFixedWidth(24)
+        close_btn.setFixedHeight(22)
+        close_btn.clicked.connect(self.hide_filter)
+        filter_layout.addWidget(close_btn)
+        self._filter_bar.hide()
+        layout.addWidget(self._filter_bar)
+
+        # Debounce timer for filter
+        self._filter_timer = QTimer()
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(200)
+        self._filter_timer.timeout.connect(self._apply_filter)
 
         self._model = CommitLogModel(self)
         self._table = QTableView()
@@ -97,6 +127,7 @@ class HistoryView(QWidget):
         ref_map: dict[str, list[RefLabel]] | None = None,
     ):
         """Set the commit list."""
+        self._all_commits = commits
         self._model.set_commits(commits, has_more)
         self._header_label.setText(f"Commit History ({len(commits)} commits)")
 
@@ -190,3 +221,53 @@ class HistoryView(QWidget):
         )
 
         menu.exec(self._table.mapToGlobal(pos))
+
+    def show_filter(self):
+        """Show the inline filter bar and focus the input."""
+        self._filter_bar.show()
+        self._filter_input.setFocus()
+
+    def hide_filter(self):
+        """Hide the filter bar and clear the filter."""
+        self._filter_bar.hide()
+        self._filter_input.clear()
+        self._filter_count.setText("")
+        if self._all_commits:
+            self._model.set_commits(self._all_commits, False)
+            self._header_label.setText(
+                f"Commit History ({len(self._all_commits)} commits)"
+            )
+
+    @Slot(str)
+    def _on_filter_text_changed(self, text: str):
+        """Start debounce timer on filter text change."""
+        self._filter_timer.start()
+
+    def _apply_filter(self):
+        """Apply the current filter text to the commit list."""
+        query = self._filter_input.text().strip().lower()
+        if not query:
+            self._model.set_commits(self._all_commits, False)
+            self._filter_count.setText("")
+            self._header_label.setText(
+                f"Commit History ({len(self._all_commits)} commits)"
+            )
+            return
+
+        filtered = []
+        for commit in self._all_commits:
+            if (
+                query in commit.message.lower()
+                or query in commit.author_name.lower()
+                or query in commit.author_email.lower()
+                or query in commit.oid.lower()
+            ):
+                filtered.append(commit)
+
+        self._model.set_commits(filtered, False)
+        self._filter_count.setText(
+            f"Showing {len(filtered)} of {len(self._all_commits)} commits"
+        )
+        self._header_label.setText(
+            f"Commit History ({len(filtered)} of {len(self._all_commits)})"
+        )

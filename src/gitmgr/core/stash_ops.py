@@ -6,6 +6,7 @@ Listing is done via reflog walking in repository.py.
 
 from __future__ import annotations
 
+import subprocess
 import threading
 
 import pygit2
@@ -86,6 +87,42 @@ class StashEngine:
         """
         self.apply(index, restore_index=restore_index)
         self.drop(index)
+
+    def stash_files(self, paths: list[str], message: str = "") -> str:
+        """Stash only the specified files using subprocess.
+
+        pygit2 doesn't support partial stash, so we use git stash push.
+
+        Args:
+            paths: List of file paths to stash.
+            message: Optional stash message.
+
+        Returns:
+            Stash reference (e.g., "stash@{0}").
+
+        Raises:
+            StashError: If the stash fails.
+        """
+        with self._lock:
+            try:
+                cmd = ["git", "stash", "push"]
+                if message:
+                    cmd.extend(["-m", message])
+                cmd.append("--")
+                cmd.extend(paths)
+                result = subprocess.run(
+                    cmd,
+                    cwd=self._repo.workdir,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                logger.info("Stashed {} files: {}", len(paths), result.stdout.strip())
+                return "stash@{0}"
+            except subprocess.CalledProcessError as exc:
+                raise StashError(
+                    f"Partial stash failed: {exc.stderr.strip()}"
+                ) from exc
 
     def drop(self, index: int = 0) -> None:
         """Drop a stash entry without applying it.

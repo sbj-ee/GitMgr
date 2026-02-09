@@ -97,6 +97,11 @@ class GraphMessageDelegate(QStyledItemDelegate):
         painter.setClipRect(rect)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
+        # HiDPI scaling
+        dpr = painter.device().devicePixelRatioF() if painter.device() else 1.0
+        node_radius = NODE_RADIUS * dpr
+        line_width = LINE_WIDTH * dpr
+
         # Background for selection
         if option.state & QStyle.StateFlag.State_Selected:
             painter.fillRect(rect, option.palette.highlight())
@@ -122,21 +127,21 @@ class GraphMessageDelegate(QStyledItemDelegate):
         through = (incoming & outgoing) - {node.column}
         for col in through:
             color = _lane_color(col)
-            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x = self._lane_x(left, col)
             painter.drawLine(QPointF(x, top_y), QPointF(x, bot_y))
 
         # 2. Incoming line to this node from above
         if node.column in incoming:
             color = _lane_color(node.column)
-            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x = self._lane_x(left, node.column)
             painter.drawLine(QPointF(x, top_y), QPointF(x, mid_y))
 
         # 3. Outgoing lines from node to parent lanes
         for pcol in node.parent_columns:
             color = _lane_color(pcol)
-            painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x_node = self._lane_x(left, node.column)
             x_parent = self._lane_x(left, pcol)
             if node.column == pcol:
@@ -152,7 +157,7 @@ class GraphMessageDelegate(QStyledItemDelegate):
         for col in incoming - {node.column}:
             if col not in outgoing and col not in through:
                 color = _lane_color(col)
-                painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 x_from = self._lane_x(left, col)
                 x_to = self._lane_x(left, node.column)
                 path = QPainterPath()
@@ -164,9 +169,9 @@ class GraphMessageDelegate(QStyledItemDelegate):
         # 5. Node circle (ring: theme-aware center, colored border)
         node_x = self._lane_x(left, node.column)
         color = LANE_COLORS[node.color_index % len(LANE_COLORS)]
-        painter.setPen(QPen(color, 2.5))
+        painter.setPen(QPen(color, 2.5 * dpr))
         painter.setBrush(option.palette.base().color())
-        painter.drawEllipse(QPointF(node_x, mid_y), NODE_RADIUS, NODE_RADIUS)
+        painter.drawEllipse(QPointF(node_x, mid_y), node_radius, node_radius)
 
         # ── Ref label pills ───────────────────────────────────────────
 

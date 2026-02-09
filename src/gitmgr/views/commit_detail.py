@@ -139,6 +139,11 @@ class CommitDetailView(QWidget):
         self._author_label = QLabel("")
         meta_layout.addWidget(self._author_label)
 
+        self._committer_label = QLabel("")
+        self._committer_label.setStyleSheet("color: #666; font-size: 11px;")
+        self._committer_label.hide()
+        meta_layout.addWidget(self._committer_label)
+
         self._date_label = QLabel("")
         self._date_label.setStyleSheet("color: #666;")
         meta_layout.addWidget(self._date_label)
@@ -197,6 +202,19 @@ class CommitDetailView(QWidget):
         self._author_label.setText(
             f"{commit.author_name} <{commit.author_email}>"
         )
+
+        # Show committer if different from author
+        if (
+            commit.committer_name != commit.author_name
+            or commit.committer_email != commit.author_email
+        ):
+            self._committer_label.setText(
+                f"Committer: {commit.committer_name} <{commit.committer_email}>"
+            )
+            self._committer_label.setVisible(True)
+        else:
+            self._committer_label.setVisible(False)
+
         self._date_label.setText(
             commit.author_date.strftime("%Y-%m-%d %H:%M:%S %z")
         )
@@ -263,6 +281,8 @@ class CommitDetailView(QWidget):
         self._parents_label.setText("")
         self._parents_label.setVisible(False)
         self._author_label.setText("")
+        self._committer_label.setText("")
+        self._committer_label.setVisible(False)
         self._date_label.setText("")
         self._message_label.setText("")
         self._stats_label.setText("")

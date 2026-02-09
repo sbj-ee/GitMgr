@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListView,
     QMenu,
+    QMessageBox,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -197,6 +198,7 @@ class WorkingCopyView(QWidget):
     blame_requested = Signal(str)
     file_history_requested = Signal(str)
     reveal_in_history_requested = Signal(str)  # file path
+    stash_files_requested = Signal(object, str)  # list[str] paths, message
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -633,9 +635,14 @@ class WorkingCopyView(QWidget):
                 f"Discard {len(selected)} Selected"
             )
             discard_action.triggered.connect(
-                lambda: [
-                    self.discard_file_requested.emit(p) for p in selected
-                ]
+                lambda: self._confirm_batch_discard(selected)
+            )
+            menu.addSeparator()
+            stash_action = menu.addAction(
+                f"Stash {len(selected)} Selected Files..."
+            )
+            stash_action.triggered.connect(
+                lambda: self._on_stash_selected(selected)
             )
         else:
             entry = single_entry
@@ -733,6 +740,33 @@ class WorkingCopyView(QWidget):
         menu.exec(widget.mapToGlobal(pos))
 
     # ── Properties ───────────────────────────────────────────────────
+
+    def _on_stash_selected(self, paths: list[str]):
+        """Show input dialog for stash message, then emit stash signal."""
+        from PySide6.QtWidgets import QInputDialog
+
+        message, ok = QInputDialog.getText(
+            self, "Stash Selected Files",
+            f"Stash message for {len(paths)} file(s):",
+        )
+        if ok:
+            self.stash_files_requested.emit(paths, message)
+
+    def _confirm_batch_discard(self, paths: list[str]):
+        """Show confirmation before discarding multiple files."""
+        file_list = "\n".join(f"  - {p}" for p in paths[:20])
+        if len(paths) > 20:
+            file_list += f"\n  ... and {len(paths) - 20} more"
+        reply = QMessageBox.question(
+            self,
+            "Discard Changes",
+            f"Discard changes in {len(paths)} files?\n\n{file_list}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            for p in paths:
+                self.discard_file_requested.emit(p)
 
     @property
     def unstaged_count(self) -> int:

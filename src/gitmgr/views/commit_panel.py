@@ -72,6 +72,12 @@ class CommitPanel(QWidget):
         self._message_edit.textChanged.connect(self._on_text_changed)
         layout.addWidget(self._message_edit)
 
+        # Character counter for subject line
+        self._char_counter = QLabel("0/50")
+        self._char_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self._char_counter.setStyleSheet("color: #28a745; font-size: 11px;")
+        layout.addWidget(self._char_counter)
+
         # Action bar
         actions = QHBoxLayout()
 
@@ -84,6 +90,12 @@ class CommitPanel(QWidget):
         self._gitmoji_btn.setToolTip("Insert gitmoji prefix")
         self._gitmoji_btn.clicked.connect(self._on_show_gitmoji_picker)
         actions.addWidget(self._gitmoji_btn)
+
+        self._coauthor_btn = QPushButton("Co-author")
+        self._coauthor_btn.setFixedWidth(80)
+        self._coauthor_btn.setToolTip("Add co-author trailer")
+        self._coauthor_btn.clicked.connect(self._on_show_coauthor_dialog)
+        actions.addWidget(self._coauthor_btn)
 
         actions.addStretch()
 
@@ -145,8 +157,21 @@ class CommitPanel(QWidget):
 
     @Slot()
     def _on_text_changed(self):
-        has_text = bool(self._message_edit.toPlainText().strip())
+        text = self._message_edit.toPlainText()
+        has_text = bool(text.strip())
         self._commit_btn.setEnabled(has_text)
+
+        # Update subject line character counter
+        first_line = text.split("\n")[0]
+        count = len(first_line)
+        self._char_counter.setText(f"{count}/50")
+        if count <= 50:
+            color = "#28a745"
+        elif count <= 72:
+            color = "#e8a230"
+        else:
+            color = "#d73a49"
+        self._char_counter.setStyleSheet(f"color: {color}; font-size: 11px;")
 
     @Slot()
     def _on_commit(self):
@@ -170,6 +195,23 @@ class CommitPanel(QWidget):
         cursor.movePosition(cursor.MoveOperation.Start)
         cursor.insertText(f"{emoji} ")
         self._message_edit.setTextCursor(cursor)
+
+    @Slot()
+    def _on_show_coauthor_dialog(self):
+        from gitmgr.views.coauthor_dialog import CoauthorDialog
+
+        dialog = CoauthorDialog(self)
+        dialog.coauthor_selected.connect(self._on_coauthor_selected)
+        dialog.exec()
+
+    @Slot(str, str)
+    def _on_coauthor_selected(self, name: str, email: str):
+        trailer = f"Co-authored-by: {name} <{email}>"
+        current = self._message_edit.toPlainText()
+        if current.endswith("\n"):
+            self._message_edit.setPlainText(current + trailer)
+        else:
+            self._message_edit.setPlainText(current + f"\n\n{trailer}")
 
     def clear_message(self):
         """Clear the message editor after a successful commit."""

@@ -125,6 +125,15 @@ def _mono_font() -> QFont:
 
 # ── Unified Hunk Widget ─────────────────────────────────────────────
 
+def _parse_hunk_line_numbers(header: str) -> tuple[int, int]:
+    """Parse @@ -old_start,count +new_start,count @@ to get starting line numbers."""
+    import re
+    m = re.match(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", header)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    return 1, 1
+
+
 class HunkWidget(QWidget):
     """Displays a single diff hunk with stage/unstage controls.
 
@@ -147,6 +156,7 @@ class HunkWidget(QWidget):
         self._is_staged = is_staged
         self._file_path = file_path
         self._line_checkboxes: list[tuple[int, QCheckBox]] = []
+        self._old_start, self._new_start = _parse_hunk_line_numbers(hunk.header)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -233,16 +243,26 @@ class HunkWidget(QWidget):
         # Build a line_index lookup for original positions
         line_map = {id(line): i for i, line in enumerate(hunk.lines)}
 
+        # Track line numbers
+        old_ln = self._old_start
+        new_ln = self._new_start
+
         for group in groups:
             if group[0] == "context":
                 for line in group[1]:
                     content = line.content.rstrip("\n")
                     if line.origin in (">", "<"):
                         row = self._make_context_row(
-                            "\\ No newline at end of file", font
+                            "\\ No newline at end of file", font,
+                            old_ln_str="", new_ln_str="",
                         )
                     else:
-                        row = self._make_context_row(f" {content}", font)
+                        row = self._make_context_row(
+                            f" {content}", font,
+                            old_ln_str=str(old_ln), new_ln_str=str(new_ln),
+                        )
+                        old_ln += 1
+                        new_ln += 1
                     layout.addWidget(row)
             else:  # "change"
                 dels = group[1]
@@ -260,37 +280,59 @@ class HunkWidget(QWidget):
                         del_idx = line_map[id(dels[j])]
                         add_idx = line_map[id(adds[j])]
                         row_del = self._make_highlighted_row(
-                            del_idx, "-", old_html, font, is_del=True
+                            del_idx, "-", old_html, font, is_del=True,
+                            old_ln_str=str(old_ln), new_ln_str="",
                         )
+                        old_ln += 1
                         layout.addWidget(row_del)
                         row_add = self._make_highlighted_row(
-                            add_idx, "+", new_html, font, is_del=False
+                            add_idx, "+", new_html, font, is_del=False,
+                            old_ln_str="", new_ln_str=str(new_ln),
                         )
+                        new_ln += 1
                         layout.addWidget(row_add)
                     elif j < len(dels):
                         del_idx = line_map[id(dels[j])]
                         content = dels[j].content.rstrip("\n")
                         row, _ = self._make_selectable_row(
-                            del_idx, "-", content, font
+                            del_idx, "-", content, font,
+                            old_ln_str=str(old_ln), new_ln_str="",
                         )
+                        old_ln += 1
                         layout.addWidget(row)
                     else:
                         add_idx = line_map[id(adds[j])]
                         content = adds[j].content.rstrip("\n")
                         row, _ = self._make_selectable_row(
-                            add_idx, "+", content, font
+                            add_idx, "+", content, font,
+                            old_ln_str="", new_ln_str=str(new_ln),
                         )
+                        new_ln += 1
                         layout.addWidget(row)
+
+    @staticmethod
+    def _make_ln_label(text: str, font: QFont) -> QLabel:
+        """Create a muted line number label."""
+        lbl = QLabel(text)
+        lbl.setFont(font)
+        lbl.setFixedWidth(40)
+        lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lbl.setStyleSheet("color: #8b949e; padding: 0 2px; font-size: 10px;")
+        return lbl
 
     def _make_highlighted_row(
         self, line_idx: int, origin: str, content_html: str,
         font: QFont, is_del: bool,
+        old_ln_str: str = "", new_ln_str: str = "",
     ) -> QWidget:
         """Create a row with word-level highlighted HTML content."""
         row = QWidget()
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
+
+        row_layout.addWidget(self._make_ln_label(old_ln_str, font))
+        row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
         cb = QCheckBox()
         cb.setFixedWidth(20)
@@ -315,13 +357,17 @@ class HunkWidget(QWidget):
         return row
 
     def _make_selectable_row(
-        self, line_idx: int, origin: str, content: str, font: QFont
+        self, line_idx: int, origin: str, content: str, font: QFont,
+        old_ln_str: str = "", new_ln_str: str = "",
     ) -> tuple[QWidget, QCheckBox]:
         """Create a row with a checkbox for a changed line."""
         row = QWidget()
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
+
+        row_layout.addWidget(self._make_ln_label(old_ln_str, font))
+        row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
         cb = QCheckBox()
         cb.setFixedWidth(20)
@@ -354,12 +400,18 @@ class HunkWidget(QWidget):
         self._line_checkboxes.append((line_idx, cb))
         return row, cb
 
-    def _make_context_row(self, text: str, font: QFont) -> QWidget:
+    def _make_context_row(
+        self, text: str, font: QFont,
+        old_ln_str: str = "", new_ln_str: str = "",
+    ) -> QWidget:
         """Create a non-selectable context row."""
         row = QWidget()
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.setSpacing(0)
+
+        row_layout.addWidget(self._make_ln_label(old_ln_str, font))
+        row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
         spacer = QWidget()
         spacer.setFixedWidth(20)

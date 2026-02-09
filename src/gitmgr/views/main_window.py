@@ -108,12 +108,14 @@ class MainWindow(QMainWindow):
             lambda: self._center_stack.setCurrentIndex(1)
         )
         self._sidebar.branch_checkout_requested.connect(self._on_checkout_branch)
+        self._sidebar.branch_create_requested.connect(self._on_create_branch)
         self._sidebar.branch_delete_requested.connect(self._on_delete_branch)
         self._sidebar.branch_merge_requested.connect(self._on_merge_branch)
         self._sidebar.tag_delete_requested.connect(self._on_delete_tag)
         self._sidebar.stash_apply_requested.connect(self._on_stash_apply)
         self._sidebar.stash_pop_requested.connect(self._on_stash_pop)
         self._sidebar.stash_drop_requested.connect(self._on_stash_drop)
+        self._sidebar.stash_selected.connect(self._on_stash_selected)
         self._sidebar.submodule_update_requested.connect(
             self._on_submodule_update
         )
@@ -178,6 +180,7 @@ class MainWindow(QMainWindow):
         self._diff_viewer = DiffViewer()
         self._diff_viewer.stage_hunk_requested.connect(self._on_stage_hunk)
         self._diff_viewer.unstage_hunk_requested.connect(self._on_unstage_hunk)
+        self._diff_viewer.discard_hunk_requested.connect(self._on_discard_hunk)
         self._diff_viewer.stage_lines_requested.connect(self._on_stage_lines)
         self._diff_viewer.unstage_lines_requested.connect(self._on_unstage_lines)
         self._right_stack.addWidget(self._diff_viewer)  # page 0
@@ -338,6 +341,12 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
+        self._branch_action = QAction("Branch", self)
+        self._branch_action.setShortcut(QKeySequence("Ctrl+B"))
+        self._branch_action.setEnabled(False)
+        self._branch_action.triggered.connect(self._on_create_branch)
+        toolbar.addAction(self._branch_action)
+
         self._stash_action = QAction("Stash", self)
         self._stash_action.setEnabled(False)
         self._stash_action.triggered.connect(self._on_stash_save)
@@ -421,6 +430,10 @@ class MainWindow(QMainWindow):
             PaletteCommand(
                 "Stash Changes", "Save working directory to stash",
                 self._on_stash_save, "", category="Stash",
+            ),
+            PaletteCommand(
+                "Create Branch", "Create and checkout a new branch",
+                self._on_create_branch, "Ctrl+B", category="Branch",
             ),
             PaletteCommand(
                 "Create Tag", "Create a new tag at HEAD",
@@ -529,6 +542,7 @@ class MainWindow(QMainWindow):
         self._pull_action.setEnabled(True)
         self._push_action.setEnabled(True)
         self._fetch_action.setEnabled(True)
+        self._branch_action.setEnabled(True)
         self._stash_action.setEnabled(True)
         self._refresh_action.setEnabled(True)
         self._search_action.setEnabled(True)
@@ -683,6 +697,36 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Checkout failed: {}", exc)
             QMessageBox.warning(self, "Checkout Failed", str(exc))
+
+    @Slot()
+    def _on_create_branch(self):
+        """Create and checkout a new branch from HEAD."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Create Branch", "Branch name:"
+        )
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.create_branch(name)
+            engine.checkout_branch(name)
+            self._repo = GitRepository(self._repo_path)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(
+                f"Created and checked out branch: {name}", 5000
+            )
+        except Exception as exc:
+            logger.error("Create branch failed: {}", exc)
+            QMessageBox.warning(self, "Create Branch Failed", str(exc))
 
     @Slot(str)
     def _on_delete_branch(self, name: str):
@@ -934,6 +978,51 @@ class MainWindow(QMainWindow):
             logger.error("Stash drop failed: {}", exc)
             QMessageBox.warning(self, "Stash Drop Failed", str(exc))
 
+    @Slot(int, str)
+    def _on_stash_selected(self, index: int, oid: str):
+        """Show stash changes in the commit detail panel."""
+        if not self._repo_path or not oid:
+            return
+        try:
+            import datetime
+            repo = pygit2.Repository(self._repo_path)
+            commit = repo.get(pygit2.Oid(hex=oid))
+            if commit is None or not isinstance(commit, pygit2.Commit):
+                self.statusBar().showMessage("Stash commit not found", 3000)
+                return
+
+            commit_info = CommitInfo(
+                oid=oid,
+                short_oid=oid[:8],
+                message=f"stash@{{{index}}}: {commit.message}",
+                summary=commit.message.split("\n")[0],
+                author_name=commit.author.name,
+                author_email=commit.author.email,
+                author_date=datetime.datetime.fromtimestamp(
+                    commit.author.time,
+                    tz=datetime.timezone(
+                        datetime.timedelta(minutes=commit.author.offset)
+                    ),
+                ),
+                committer_name=commit.committer.name,
+                committer_email=commit.committer.email,
+                committer_date=datetime.datetime.fromtimestamp(
+                    commit.committer.time,
+                    tz=datetime.timezone(
+                        datetime.timedelta(minutes=commit.committer.offset)
+                    ),
+                ),
+                parent_oids=[str(p.id) for p in commit.parents],
+            )
+
+            engine = DiffEngine(repo)
+            file_diffs = engine.diff_commit(oid)
+            self._commit_detail.display_commit(commit_info, file_diffs=file_diffs)
+            self._right_stack.setCurrentIndex(1)  # Show commit detail
+        except Exception as exc:
+            logger.error("Stash preview failed: {}", exc)
+            self.statusBar().showMessage(f"Stash preview failed: {exc}", 5000)
+
     # ── Search ────────────────────────────────────────────────────────
 
     @Slot()
@@ -1141,6 +1230,35 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Discarded changes: {path}", 3000)
         except Exception as exc:
             logger.error("Discard failed: {}", exc)
+            QMessageBox.warning(self, "Discard Failed", str(exc))
+
+    @Slot(int)
+    def _on_discard_hunk(self, hunk_index: int):
+        """Discard a single hunk from the working directory."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Discard Hunk",
+            f"Discard hunk {hunk_index + 1} of '{file_path}'?\n"
+            "This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            engine.discard_hunk(file_path, hunk_index)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Discarded hunk {hunk_index + 1} of {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Discard hunk failed: {}", exc)
             QMessageBox.warning(self, "Discard Failed", str(exc))
 
     @Slot(str)

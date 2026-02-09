@@ -123,6 +123,7 @@ class HunkWidget(QWidget):
     """
 
     action_clicked = Signal(int)  # hunk_index (stage/unstage entire hunk)
+    discard_clicked = Signal(int)  # hunk_index (discard hunk from workdir)
     lines_action_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
@@ -156,6 +157,18 @@ class HunkWidget(QWidget):
             self._lines_btn.clicked.connect(self._on_lines_action)
             self._lines_btn.setEnabled(False)
             header.addWidget(self._lines_btn)
+
+            # "Discard Hunk" button (only for unstaged hunks)
+            if not is_staged:
+                discard_btn = QPushButton("Discard Hunk")
+                discard_btn.setFixedHeight(22)
+                discard_btn.setStyleSheet(
+                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                )
+                discard_btn.clicked.connect(
+                    lambda: self.discard_clicked.emit(self._hunk_index)
+                )
+                header.addWidget(discard_btn)
 
             # "Stage/Unstage Hunk" button
             action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
@@ -331,6 +344,7 @@ class SplitHunkWidget(QWidget):
     """
 
     action_clicked = Signal(int)
+    discard_clicked = Signal(int)
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
                  parent=None, read_only: bool = False):
@@ -352,6 +366,18 @@ class SplitHunkWidget(QWidget):
         header.addStretch()
 
         if not read_only:
+            # "Discard Hunk" button (only for unstaged hunks)
+            if not is_staged:
+                discard_btn = QPushButton("Discard Hunk")
+                discard_btn.setFixedHeight(22)
+                discard_btn.setStyleSheet(
+                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                )
+                discard_btn.clicked.connect(
+                    lambda: self.discard_clicked.emit(self._hunk_index)
+                )
+                header.addWidget(discard_btn)
+
             action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
             btn = QPushButton(action_text)
             btn.setFixedHeight(22)
@@ -470,6 +496,7 @@ class DiffViewer(QWidget):
 
     stage_hunk_requested = Signal(int)
     unstage_hunk_requested = Signal(int)
+    discard_hunk_requested = Signal(int)
     stage_lines_requested = Signal(int, object)
     unstage_lines_requested = Signal(int, object)
 
@@ -593,6 +620,10 @@ class DiffViewer(QWidget):
                         self.unstage_hunk_requested.emit if is_staged
                         else self.stage_hunk_requested.emit
                     )
+                    if not is_staged:
+                        widget.discard_clicked.connect(
+                            self.discard_hunk_requested.emit
+                        )
             else:
                 widget = HunkWidget(hunk, i, is_staged,
                                     read_only=self._read_only)
@@ -610,6 +641,9 @@ class DiffViewer(QWidget):
                         )
                         widget.lines_action_clicked.connect(
                             self.stage_lines_requested.emit
+                        )
+                        widget.discard_clicked.connect(
+                            self.discard_hunk_requested.emit
                         )
 
             # Insert before the stretch

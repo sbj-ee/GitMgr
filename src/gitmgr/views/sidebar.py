@@ -53,6 +53,7 @@ class Sidebar(QWidget):
     stash_apply_requested = Signal(int)
     stash_pop_requested = Signal(int)
     stash_drop_requested = Signal(int)
+    stash_selected = Signal(int, str)  # (index, oid)
     submodule_update_requested = Signal(str)
 
     def __init__(self, parent=None):
@@ -201,7 +202,10 @@ class Sidebar(QWidget):
             self._stashes_item.removeChild(self._stashes_item.child(0))
         for stash in stashes:
             item = QTreeWidgetItem(self._stashes_item, [stash.message])
-            item.setData(0, Qt.ItemDataRole.UserRole, f"stash:{stash.index}")
+            item.setData(
+                0, Qt.ItemDataRole.UserRole,
+                f"stash:{stash.index}:{stash.oid}",
+            )
 
     def _refresh_remotes(self, remotes: list[RemoteInfo]):
         while self._remotes_item.childCount():
@@ -233,6 +237,12 @@ class Sidebar(QWidget):
         elif data and data.startswith("tag:"):
             tag_name = data[len("tag:"):]
             self.tag_selected.emit(tag_name)
+        elif data and data.startswith("stash:"):
+            parts = data.split(":", 2)
+            if len(parts) == 3:
+                stash_index = int(parts[1])
+                stash_oid = parts[2]
+                self.stash_selected.emit(stash_index, stash_oid)
 
     @Slot(QTreeWidgetItem, int)
     def _on_item_double_clicked(self, item: QTreeWidgetItem, column: int):
@@ -245,6 +255,16 @@ class Sidebar(QWidget):
     def _on_context_menu(self, pos):
         item = self._tree.itemAt(pos)
         if not item:
+            return
+
+        # BRANCHES section header — offer "New Branch..."
+        if item is self._branches_item or item is self._local_item:
+            menu = QMenu(self)
+            new_branch_action = menu.addAction("New Branch...")
+            new_branch_action.triggered.connect(
+                self.branch_create_requested.emit
+            )
+            menu.exec(self._tree.mapToGlobal(pos))
             return
 
         data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -277,7 +297,14 @@ class Sidebar(QWidget):
             )
 
         elif data.startswith("stash:"):
-            stash_index = int(data[len("stash:"):])
+            parts = data.split(":", 2)
+            stash_index = int(parts[1])
+            stash_oid = parts[2] if len(parts) == 3 else ""
+            show_action = menu.addAction("Show Changes")
+            show_action.triggered.connect(
+                lambda: self.stash_selected.emit(stash_index, stash_oid)
+            )
+            menu.addSeparator()
             apply_action = menu.addAction("Apply Stash")
             apply_action.triggered.connect(
                 lambda: self.stash_apply_requested.emit(stash_index)

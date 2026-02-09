@@ -322,6 +322,92 @@ class TestUnstageLines:
         assert flags & pygit2.GIT_STATUS_WT_MODIFIED
 
 
+class TestDiscardHunk:
+    """Tests for discarding individual hunks from the working directory."""
+
+    @pytest.fixture
+    def multi_hunk_repo(self, temp_repo):
+        """Create a repo with a file that has two hunks when modified."""
+        repo = pygit2.Repository(temp_repo)
+        workdir = repo.workdir
+
+        # Create a file with well-separated sections (to get multiple hunks)
+        p = Path(workdir) / "multi.txt"
+        lines = []
+        lines.append("section-one-start")
+        lines.append("original-line-A")
+        lines.append("section-one-end")
+        for i in range(10):
+            lines.append(f"separator-{i}")
+        lines.append("section-two-start")
+        lines.append("original-line-B")
+        lines.append("section-two-end")
+        p.write_text("\n".join(lines) + "\n")
+
+        repo.index.add("multi.txt")
+        repo.index.write()
+        sig = pygit2.Signature("Test User", "test@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", sig, sig, "Add multi.txt", tree, [parent]
+        )
+
+        # Modify both sections to create two hunks
+        lines[1] = "CHANGED-line-A"
+        lines[-2] = "CHANGED-line-B"
+        p.write_text("\n".join(lines) + "\n")
+
+        return temp_repo
+
+    def test_discard_hunk_basic(self, multi_hunk_repo):
+        """Discard the first hunk, keeping the second hunk's changes."""
+        repo = pygit2.Repository(multi_hunk_repo)
+        engine = StagingEngine(repo)
+
+        # Verify we have 2 hunks
+        repo.index.read()
+        diff = repo.index.diff_to_workdir(
+            flags=pygit2.GIT_DIFF_INCLUDE_UNTRACKED,
+        )
+        patch = None
+        for p in diff:
+            if p.delta.new_file.path == "multi.txt":
+                patch = p
+                break
+        assert patch is not None
+        assert len(list(patch.hunks)) == 2
+
+        # Discard the first hunk (section-one change)
+        engine.discard_hunk("multi.txt", 0)
+
+        # Read the file content
+        content = (Path(multi_hunk_repo) / "multi.txt").read_text()
+
+        # First section should be reverted to original
+        assert "original-line-A" in content
+        assert "CHANGED-line-A" not in content
+        # Second section should still have changes
+        assert "CHANGED-line-B" in content
+        assert "original-line-B" not in content
+
+    def test_discard_hunk_invalid_index(self, multi_hunk_repo):
+        """Discarding an out-of-range hunk should raise StagingError."""
+        repo = pygit2.Repository(multi_hunk_repo)
+        engine = StagingEngine(repo)
+
+        with pytest.raises(StagingError, match="out of range"):
+            engine.discard_hunk("multi.txt", 99)
+
+    def test_discard_hunk_no_diff(self, temp_repo):
+        """Discarding a hunk for a file with no diff should raise."""
+        repo = pygit2.Repository(temp_repo)
+        engine = StagingEngine(repo)
+
+        with pytest.raises(StagingError, match="No diff found"):
+            engine.discard_hunk("nonexistent.txt", 0)
+
+
 class TestDiscardFile:
     """Tests for discarding working directory changes."""
 

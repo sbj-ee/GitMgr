@@ -4,12 +4,18 @@ Tries credentials in this order:
 1. SSH agent (if SSH URL)
 2. Default SSH keys (~/.ssh/id_*)
 3. Git credential helper (for HTTPS)
+
+Also provides functions for managing git credential helper storage
+(approve, reject, test, lookup).
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import subprocess
+import urllib.error
+import urllib.request
 from typing import Optional
 
 import pygit2
@@ -72,6 +78,93 @@ def _extract_host(url: str) -> str:
     if "://" in url:
         url = url.split("://", 1)[1]
     return url.split("/", 1)[0].split("@")[-1].split(":")[0]
+
+
+def git_credential_approve(host: str, username: str, password: str) -> bool:
+    """Store credentials via ``git credential approve``.
+
+    Args:
+        host: The hostname (e.g. "github.com").
+        username: The username.
+        password: The password or Personal Access Token.
+
+    Returns:
+        True if the command succeeded.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "credential", "approve"],
+            input=f"protocol=https\nhost={host}\nusername={username}\npassword={password}\n\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        logger.debug("git credential approve for {}: rc={}", host, proc.returncode)
+        return proc.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        logger.debug("git credential approve failed: {}", exc)
+        return False
+
+
+def git_credential_reject(host: str, username: str, password: str) -> bool:
+    """Remove credentials via ``git credential reject``.
+
+    Args:
+        host: The hostname (e.g. "github.com").
+        username: The username.
+        password: The password (required by the git credential protocol).
+
+    Returns:
+        True if the command succeeded.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "credential", "reject"],
+            input=f"protocol=https\nhost={host}\nusername={username}\npassword={password}\n\n",
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        logger.debug("git credential reject for {}: rc={}", host, proc.returncode)
+        return proc.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        logger.debug("git credential reject failed: {}", exc)
+        return False
+
+
+def get_stored_credential(host: str) -> Optional[tuple[str, str]]:
+    """Check if credentials exist for a host via ``git credential fill``.
+
+    Returns (username, password) if found, None otherwise.
+    """
+    return _git_credential_fill(f"https://{host}/")
+
+
+def verify_credential(host: str, username: str, password: str) -> bool:
+    """Test credentials by making an authenticated API call.
+
+    For github.com, uses ``https://api.github.com/user``.
+    For other hosts, uses ``https://<host>/api/v3/user`` (GitHub Enterprise).
+
+    Returns True if the credentials are valid.
+    """
+    if host == "github.com":
+        api_url = "https://api.github.com/user"
+    else:
+        api_url = f"https://{host}/api/v3/user"
+
+    auth_string = base64.b64encode(f"{username}:{password}".encode()).decode()
+
+    req = urllib.request.Request(api_url)
+    req.add_header("Authorization", f"Basic {auth_string}")
+    req.add_header("User-Agent", "GitMgr")
+
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status == 200
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
+        logger.debug("Credential test failed for {}: {}", host, exc)
+        return False
 
 
 def make_credentials_callback(

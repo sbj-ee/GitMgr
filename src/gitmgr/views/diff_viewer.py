@@ -125,7 +125,8 @@ class HunkWidget(QWidget):
     action_clicked = Signal(int)  # hunk_index (stage/unstage entire hunk)
     lines_action_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
 
-    def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool, parent=None):
+    def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
+                 parent=None, read_only: bool = False):
         super().__init__(parent)
         self._hunk_index = hunk_index
         self._is_staged = is_staged
@@ -146,22 +147,25 @@ class HunkWidget(QWidget):
         header.addWidget(header_label)
         header.addStretch()
 
-        # "Stage/Unstage Selected Lines" button
-        lines_text = "Unstage Lines" if is_staged else "Stage Lines"
-        self._lines_btn = QPushButton(lines_text)
-        self._lines_btn.setFixedHeight(22)
-        self._lines_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
-        self._lines_btn.clicked.connect(self._on_lines_action)
-        self._lines_btn.setEnabled(False)
-        header.addWidget(self._lines_btn)
+        if not read_only:
+            # "Stage/Unstage Selected Lines" button
+            lines_text = "Unstage Lines" if is_staged else "Stage Lines"
+            self._lines_btn = QPushButton(lines_text)
+            self._lines_btn.setFixedHeight(22)
+            self._lines_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            self._lines_btn.clicked.connect(self._on_lines_action)
+            self._lines_btn.setEnabled(False)
+            header.addWidget(self._lines_btn)
 
-        # "Stage/Unstage Hunk" button
-        action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
-        btn = QPushButton(action_text)
-        btn.setFixedHeight(22)
-        btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
-        btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
-        header.addWidget(btn)
+            # "Stage/Unstage Hunk" button
+            action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
+            btn = QPushButton(action_text)
+            btn.setFixedHeight(22)
+            btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
+            header.addWidget(btn)
+        else:
+            self._lines_btn = None
 
         layout.addLayout(header)
 
@@ -305,6 +309,8 @@ class HunkWidget(QWidget):
 
     def _update_lines_button(self):
         """Enable/disable the lines action button based on selection."""
+        if self._lines_btn is None:
+            return
         any_checked = any(cb.isChecked() for _, cb in self._line_checkboxes)
         self._lines_btn.setEnabled(any_checked)
 
@@ -326,7 +332,8 @@ class SplitHunkWidget(QWidget):
 
     action_clicked = Signal(int)
 
-    def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool, parent=None):
+    def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
+                 parent=None, read_only: bool = False):
         super().__init__(parent)
         self._hunk_index = hunk_index
 
@@ -344,12 +351,13 @@ class SplitHunkWidget(QWidget):
         header.addWidget(header_label)
         header.addStretch()
 
-        action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
-        btn = QPushButton(action_text)
-        btn.setFixedHeight(22)
-        btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
-        btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
-        header.addWidget(btn)
+        if not read_only:
+            action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
+            btn = QPushButton(action_text)
+            btn.setFixedHeight(22)
+            btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
+            header.addWidget(btn)
         outer.addLayout(header)
 
         # Side-by-side content
@@ -469,10 +477,15 @@ class DiffViewer(QWidget):
         super().__init__(parent)
         self._current_diff: DiffFileInfo | None = None
         self._is_staged_view = False
+        self._read_only = False
         self._hunk_widgets: list[QWidget] = []
         self._current_hunk_idx: int = -1
         self._split_mode: bool = False
         self._setup_ui()
+
+    def set_read_only(self, read_only: bool):
+        """Set read-only mode (hides stage/unstage buttons on hunks)."""
+        self._read_only = read_only
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -573,27 +586,31 @@ class DiffViewer(QWidget):
 
         for i, hunk in enumerate(diff.hunks):
             if self._split_mode:
-                widget = SplitHunkWidget(hunk, i, is_staged)
-                widget.action_clicked.connect(
-                    self.unstage_hunk_requested.emit if is_staged
-                    else self.stage_hunk_requested.emit
-                )
+                widget = SplitHunkWidget(hunk, i, is_staged,
+                                         read_only=self._read_only)
+                if not self._read_only:
+                    widget.action_clicked.connect(
+                        self.unstage_hunk_requested.emit if is_staged
+                        else self.stage_hunk_requested.emit
+                    )
             else:
-                widget = HunkWidget(hunk, i, is_staged)
-                if is_staged:
-                    widget.action_clicked.connect(
-                        self.unstage_hunk_requested.emit
-                    )
-                    widget.lines_action_clicked.connect(
-                        self.unstage_lines_requested.emit
-                    )
-                else:
-                    widget.action_clicked.connect(
-                        self.stage_hunk_requested.emit
-                    )
-                    widget.lines_action_clicked.connect(
-                        self.stage_lines_requested.emit
-                    )
+                widget = HunkWidget(hunk, i, is_staged,
+                                    read_only=self._read_only)
+                if not self._read_only:
+                    if is_staged:
+                        widget.action_clicked.connect(
+                            self.unstage_hunk_requested.emit
+                        )
+                        widget.lines_action_clicked.connect(
+                            self.unstage_lines_requested.emit
+                        )
+                    else:
+                        widget.action_clicked.connect(
+                            self.stage_hunk_requested.emit
+                        )
+                        widget.lines_action_clicked.connect(
+                            self.stage_lines_requested.emit
+                        )
 
             # Insert before the stretch
             self._hunk_layout.insertWidget(

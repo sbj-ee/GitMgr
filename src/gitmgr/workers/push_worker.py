@@ -18,11 +18,15 @@ class PushWorker(BaseWorker):
         repo_path: str,
         remote_name: str = "origin",
         force: bool = False,
+        username: str | None = None,
+        password: str | None = None,
     ):
         super().__init__()
         self._repo_path = repo_path
         self._remote_name = remote_name
         self._force = force
+        self._username = username
+        self._password = password
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
@@ -32,6 +36,8 @@ class PushWorker(BaseWorker):
             force=self._force,
             progress_cb=self._on_progress,
             message_cb=self._on_message,
+            username=self._username,
+            password=self._password,
         )
 
     def _on_progress(self, current, total, bytes_transferred):

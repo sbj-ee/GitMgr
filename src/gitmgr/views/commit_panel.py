@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import QSettings, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -12,6 +13,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+MAX_MESSAGE_HISTORY = 20
 
 
 class CommitPanel(QWidget):
@@ -26,6 +29,7 @@ class CommitPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._setup_ui()
+        self._load_message_history()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -34,6 +38,14 @@ class CommitPanel(QWidget):
         label = QLabel("Commit Message")
         label.setStyleSheet("font-weight: bold;")
         layout.addWidget(label)
+
+        # Recent message history dropdown
+        self._history_combo = QComboBox()
+        self._history_combo.setPlaceholderText("Recent messages...")
+        self._history_combo.setMaxVisibleItems(10)
+        self._history_combo.activated.connect(self._on_history_selected)
+        self._history_combo.hide()
+        layout.addWidget(self._history_combo)
 
         self._message_edit = QPlainTextEdit()
         self._message_edit.setPlaceholderText(
@@ -62,6 +74,38 @@ class CommitPanel(QWidget):
 
         layout.addLayout(actions)
 
+    def _load_message_history(self):
+        """Load recent commit messages from QSettings."""
+        settings = QSettings()
+        messages = settings.value("commit_messages", []) or []
+        self._history_combo.clear()
+        for msg in messages:
+            # Show first line as display text, store full message as data
+            first_line = msg.split("\n")[0][:80]
+            self._history_combo.addItem(first_line, userData=msg)
+        self._history_combo.setCurrentIndex(-1)
+        self._history_combo.setVisible(self._history_combo.count() > 0)
+
+    def _save_message_to_history(self, message: str):
+        """Save a commit message to the history list."""
+        settings = QSettings()
+        messages = settings.value("commit_messages", []) or []
+        # Remove duplicate if present
+        messages = [m for m in messages if m != message]
+        messages.insert(0, message)
+        messages = messages[:MAX_MESSAGE_HISTORY]
+        settings.setValue("commit_messages", messages)
+        self._load_message_history()
+
+    @Slot(int)
+    def _on_history_selected(self, index: int):
+        """Populate the text edit with the selected historical message."""
+        if index < 0:
+            return
+        message = self._history_combo.itemData(index)
+        if message:
+            self._message_edit.setPlainText(message)
+
     @Slot()
     def _on_text_changed(self):
         has_text = bool(self._message_edit.toPlainText().strip())
@@ -71,6 +115,7 @@ class CommitPanel(QWidget):
     def _on_commit(self):
         message = self._message_edit.toPlainText().strip()
         if message:
+            self._save_message_to_history(message)
             is_amend = self._amend_check.isChecked()
             self.commit_requested.emit(message, is_amend)
 

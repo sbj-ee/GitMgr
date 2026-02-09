@@ -164,6 +164,44 @@ class CommitEngine:
                     f"Cherry-pick failed: {exc}"
                 ) from exc
 
+    def undo_last_commit(self, mode: str = "soft") -> str:
+        """Undo the last commit by resetting HEAD to its parent.
+
+        Args:
+            mode: "soft" keeps changes staged, "mixed" unstages them.
+
+        Returns:
+            The parent OID as a hex string.
+
+        Raises:
+            CommitError: If HEAD is unborn or the commit has no parents.
+        """
+        with self._lock:
+            try:
+                if self._repo.head_is_unborn:
+                    raise CommitError("Cannot undo: no commits yet")
+
+                head_commit = self._repo.head.peel(pygit2.Commit)
+                if not head_commit.parent_ids:
+                    raise CommitError("Cannot undo the initial commit")
+
+                parent_oid = head_commit.parent_ids[0]
+
+                if mode == "soft":
+                    self._repo.reset(parent_oid, pygit2.GIT_RESET_SOFT)
+                else:
+                    self._repo.reset(parent_oid, pygit2.GIT_RESET_MIXED)
+
+                logger.info(
+                    "Undo commit {} -> {} ({})",
+                    str(head_commit.id)[:8], str(parent_oid)[:8], mode,
+                )
+                return str(parent_oid)
+            except CommitError:
+                raise
+            except pygit2.GitError as exc:
+                raise CommitError(f"Failed to undo commit: {exc}") from exc
+
     def _default_signature(self) -> pygit2.Signature:
         """Get the default signature from repo config."""
         try:

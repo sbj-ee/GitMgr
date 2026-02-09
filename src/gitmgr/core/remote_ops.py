@@ -27,6 +27,8 @@ class RemoteEngine:
         remote_name: str = "origin",
         progress_cb: Optional[Callable[[int, int, int], None]] = None,
         message_cb: Optional[Callable[[str], None]] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> dict:
         """Fetch from a remote.
 
@@ -46,7 +48,7 @@ class RemoteEngine:
         except KeyError:
             raise RemoteError(f"Remote not found: {remote_name}")
 
-        callbacks = self._make_callbacks(progress_cb, message_cb)
+        callbacks = self._make_callbacks(progress_cb, message_cb, username, password)
 
         try:
             if message_cb:
@@ -80,6 +82,8 @@ class RemoteEngine:
         force: bool = False,
         progress_cb: Optional[Callable[[int, int, int], None]] = None,
         message_cb: Optional[Callable[[str], None]] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> dict:
         """Push to a remote.
 
@@ -109,7 +113,7 @@ class RemoteEngine:
             prefix = "+" if force else ""
             refspec = f"{prefix}refs/heads/{branch}:refs/heads/{branch}"
 
-        callbacks = self._make_callbacks(progress_cb, message_cb)
+        callbacks = self._make_callbacks(progress_cb, message_cb, username, password)
 
         try:
             if message_cb:
@@ -136,6 +140,8 @@ class RemoteEngine:
         remote_name: str = "origin",
         progress_cb: Optional[Callable[[int, int, int], None]] = None,
         message_cb: Optional[Callable[[str], None]] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> dict:
         """Pull from a remote (fetch + merge/fast-forward).
 
@@ -151,7 +157,9 @@ class RemoteEngine:
             RemoteError: If the pull fails.
         """
         # Step 1: Fetch
-        fetch_result = self.fetch(remote_name, progress_cb, message_cb)
+        fetch_result = self.fetch(
+            remote_name, progress_cb, message_cb, username, password
+        )
 
         # Step 2: Merge the tracking branch
         if self._repo.head_is_unborn:
@@ -236,9 +244,11 @@ class RemoteEngine:
         self,
         progress_cb: Optional[Callable] = None,
         message_cb: Optional[Callable] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
     ) -> pygit2.RemoteCallbacks:
         """Create pygit2 RemoteCallbacks with credential and progress support."""
-        cred_cb = make_credentials_callback()
+        cred_cb = make_credentials_callback(username=username, password=password)
 
         callbacks = pygit2.RemoteCallbacks(credentials=cred_cb)
 

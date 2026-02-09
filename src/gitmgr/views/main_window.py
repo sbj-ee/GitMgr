@@ -238,6 +238,14 @@ class MainWindow(QMainWindow):
         repo_menu.addAction(search_action)
         self._search_action = search_action
 
+        repo_menu.addSeparator()
+
+        self._undo_commit_action = QAction("&Undo Last Commit", self)
+        self._undo_commit_action.setShortcut(QKeySequence("Ctrl+Z"))
+        self._undo_commit_action.setEnabled(False)
+        self._undo_commit_action.triggered.connect(self._on_undo_last_commit)
+        repo_menu.addAction(self._undo_commit_action)
+
         # Branch menu
         branch_menu = menubar.addMenu("&Branch")
         branch_menu.setEnabled(False)
@@ -257,6 +265,10 @@ class MainWindow(QMainWindow):
         remote_menu = menubar.addMenu("Re&mote")
         remote_menu.setEnabled(False)
         self._remote_menu = remote_menu
+
+        cred_action = QAction("Manage &Credentials...", self)
+        cred_action.triggered.connect(self._on_manage_credentials)
+        remote_menu.addAction(cred_action)
 
         # View menu
         view_menu = menubar.addMenu("&View")
@@ -415,8 +427,17 @@ class MainWindow(QMainWindow):
                 self._on_create_tag, "", category="Tags",
             ),
             PaletteCommand(
+                "Undo Last Commit", "Undo last commit (keep changes staged)",
+                self._on_undo_last_commit, "Ctrl+Z", category="Repository",
+            ),
+            PaletteCommand(
                 "Show Reflog", "View HEAD reflog with undo",
                 self._on_show_reflog, "Ctrl+3", category="View",
+            ),
+            PaletteCommand(
+                "Manage Credentials", "Store or remove GitHub credentials",
+                self._on_manage_credentials, "", category="Remote",
+                requires_repo=False,
             ),
             PaletteCommand(
                 "Toggle Theme", "Switch between light and dark theme",
@@ -511,6 +532,7 @@ class MainWindow(QMainWindow):
         self._stash_action.setEnabled(True)
         self._refresh_action.setEnabled(True)
         self._search_action.setEnabled(True)
+        self._undo_commit_action.setEnabled(True)
         self._branch_menu.setEnabled(True)
         self._remote_menu.setEnabled(True)
 
@@ -604,9 +626,17 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_commit_selected(self, commit: CommitInfo):
-        """Show commit detail in right panel."""
+        """Show commit detail with file diffs in right panel."""
         self._right_stack.setCurrentIndex(1)  # Show commit detail
-        self._commit_detail.display_commit(commit)
+        file_diffs = None
+        if self._repo_path:
+            try:
+                repo = pygit2.Repository(self._repo_path)
+                engine = DiffEngine(repo)
+                file_diffs = engine.diff_commit(commit.oid)
+            except Exception as exc:
+                logger.debug("Commit diff failed: {}", exc)
+        self._commit_detail.display_commit(commit, file_diffs=file_diffs)
 
     # ── Sidebar refresh ──────────────────────────────────────────────
 
@@ -1172,19 +1202,27 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_fetch(self):
         """Fetch from the default remote."""
+        self._do_fetch()
+
+    def _do_fetch(self, username=None, password=None):
+        """Execute fetch, optionally with explicit credentials."""
         if not self._repo_path:
             return
 
         from PySide6.QtCore import QThreadPool
 
         dialog = ProgressDialog("Fetching...", parent=self)
-        worker = FetchWorker(self._repo_path)
+        worker = FetchWorker(
+            self._repo_path, username=username, password=password,
+        )
         worker.signals.progress.connect(dialog.update_progress)
         worker.signals.message.connect(dialog.update_message)
         worker.signals.finished.connect(dialog.on_finished)
         worker.signals.finished.connect(self._on_fetch_done)
         worker.signals.error.connect(dialog.on_error)
-        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.error.connect(
+            lambda msg, tb: self._on_remote_error(msg, tb, "fetch")
+        )
         dialog.rejected.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
         dialog.show()
@@ -1263,19 +1301,27 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_push(self):
         """Push to the default remote."""
+        self._do_push()
+
+    def _do_push(self, username=None, password=None):
+        """Execute push, optionally with explicit credentials."""
         if not self._repo_path:
             return
 
         from PySide6.QtCore import QThreadPool
 
         dialog = ProgressDialog("Pushing...", parent=self)
-        worker = PushWorker(self._repo_path)
+        worker = PushWorker(
+            self._repo_path, username=username, password=password,
+        )
         worker.signals.progress.connect(dialog.update_progress)
         worker.signals.message.connect(dialog.update_message)
         worker.signals.finished.connect(dialog.on_finished)
         worker.signals.finished.connect(self._on_push_done)
         worker.signals.error.connect(dialog.on_error)
-        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.error.connect(
+            lambda msg, tb: self._on_remote_error(msg, tb, "push")
+        )
         dialog.rejected.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
         dialog.show()
@@ -1292,19 +1338,27 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_pull(self):
         """Pull from the default remote."""
+        self._do_pull()
+
+    def _do_pull(self, username=None, password=None):
+        """Execute pull, optionally with explicit credentials."""
         if not self._repo_path:
             return
 
         from PySide6.QtCore import QThreadPool
 
         dialog = ProgressDialog("Pulling...", parent=self)
-        worker = PullWorker(self._repo_path)
+        worker = PullWorker(
+            self._repo_path, username=username, password=password,
+        )
         worker.signals.progress.connect(dialog.update_progress)
         worker.signals.message.connect(dialog.update_message)
         worker.signals.finished.connect(dialog.on_finished)
         worker.signals.finished.connect(self._on_pull_done)
         worker.signals.error.connect(dialog.on_error)
-        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.error.connect(
+            lambda msg, tb: self._on_remote_error(msg, tb, "pull")
+        )
         dialog.rejected.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
         dialog.show()
@@ -1320,6 +1374,62 @@ class MainWindow(QMainWindow):
         self._refresh_history()
         self._refresh_sidebar()
         self._update_sync_indicators()
+
+    # ── Credential management ────────────────────────────────────────
+
+    @Slot()
+    def _on_manage_credentials(self):
+        """Show the credential management dialog."""
+        from gitmgr.views.credentials_dialog import CredentialsDialog
+
+        dialog = CredentialsDialog(parent=self)
+        dialog.exec()
+
+    def _on_remote_error(self, message: str, traceback_str: str, operation: str):
+        """Handle remote operation errors, prompting for credentials on auth failure."""
+        logger.error("{} error: {}", operation.title(), message)
+        self.statusBar().showMessage(f"Error: {message}", 5000)
+
+        # Detect authentication failures from error messages
+        auth_keywords = [
+            "authentication", "credential", "401", "403",
+            "invalid username or password", "bad credentials",
+            "authorization failed", "could not read username",
+        ]
+        is_auth_error = any(kw in message.lower() for kw in auth_keywords)
+
+        if not is_auth_error:
+            return
+
+        # Extract host from first remote URL
+        host = "github.com"
+        if self._repo:
+            remotes = self._repo.list_remotes()
+            if remotes:
+                from gitmgr.core.credentials import _extract_host
+                host = _extract_host(remotes[0].url)
+
+        from gitmgr.views.credential_prompt import CredentialPromptDialog
+        from PySide6.QtWidgets import QDialog
+
+        dialog = CredentialPromptDialog(host, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        username = dialog.username
+        password = dialog.password
+
+        if dialog.save_credentials:
+            from gitmgr.core.credentials import git_credential_approve
+            git_credential_approve(host, username, password)
+
+        # Retry the operation with new credentials
+        if operation == "fetch":
+            self._do_fetch(username=username, password=password)
+        elif operation == "push":
+            self._do_push(username=username, password=password)
+        elif operation == "pull":
+            self._do_pull(username=username, password=password)
 
     # ── Staging operations ───────────────────────────────────────────
 
@@ -1485,6 +1595,36 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Commit failed: {}", exc)
             QMessageBox.warning(self, "Commit Failed", str(exc))
+
+    # ── Undo last commit ──────────────────────────────────────────────
+
+    @Slot()
+    def _on_undo_last_commit(self):
+        """Undo the last commit, keeping changes staged."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Undo Last Commit",
+            "Undo last commit? Changes will be kept as staged.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = CommitEngine(repo)
+            parent_oid = engine.undo_last_commit(mode="soft")
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(
+                f"Undid last commit (now at {parent_oid[:8]})", 5000
+            )
+        except Exception as exc:
+            logger.error("Undo last commit failed: {}", exc)
+            QMessageBox.warning(self, "Undo Failed", str(exc))
 
     # ── Error handling ───────────────────────────────────────────────
 

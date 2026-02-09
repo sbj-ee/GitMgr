@@ -62,7 +62,7 @@ class WorkingCopyView(QWidget):
         unstaged_header.addStretch()
 
         stage_all_btn = QPushButton("Stage All")
-        stage_all_btn.setFixedWidth(80)
+        stage_all_btn.setFixedWidth(110)
         stage_all_btn.clicked.connect(self.stage_all_requested)
         unstaged_header.addWidget(stage_all_btn)
 
@@ -98,7 +98,7 @@ class WorkingCopyView(QWidget):
         staged_header.addStretch()
 
         unstage_all_btn = QPushButton("Unstage All")
-        unstage_all_btn.setFixedWidth(80)
+        unstage_all_btn.setFixedWidth(110)
         unstage_all_btn.clicked.connect(self.unstage_all_requested)
         staged_header.addWidget(unstage_all_btn)
 

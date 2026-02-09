@@ -39,6 +39,12 @@ QToolBar {
     color: #cccccc;
 }
 
+QToolBar::separator {
+    width: 1px;
+    background: #3e4451;
+    margin: 4px 8px;
+}
+
 QToolButton {
     background-color: #252526;
     border: 1px solid transparent;

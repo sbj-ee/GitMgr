@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.rebase_ops import RebaseAction, RebaseStep
+from gitmgr.utils.constants import mono_font
 
 
 ACTION_LABELS = {
@@ -108,9 +108,7 @@ class RebaseView(QWidget):
         )
         self._table.verticalHeader().setVisible(True)
 
-        font = QFont("Menlo", 11)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        font = mono_font()
         self._table.setFont(font)
 
         from PySide6.QtWidgets import QHeaderView

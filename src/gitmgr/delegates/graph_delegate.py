@@ -39,7 +39,7 @@ PILL_COLORS = {
     RefType.HEAD: QColor("#28a745"),           # green
 }
 PILL_HEAD_COLOR = QColor("#28a745")            # green for HEAD branch
-PILL_TEXT_COLOR = QColor(255, 255, 255)        # white text on filled pills
+PILL_TEXT_COLOR = QColor(255, 255, 255)        # white text on filled pills (both themes)
 
 
 class GraphMessageDelegate(QStyledItemDelegate):
@@ -161,11 +161,11 @@ class GraphMessageDelegate(QStyledItemDelegate):
                 path.cubicTo(x_from, ctrl_y, x_to, ctrl_y, x_to, mid_y)
                 painter.drawPath(path)
 
-        # 5. Node circle (ring: white center, colored border)
+        # 5. Node circle (ring: theme-aware center, colored border)
         node_x = self._lane_x(left, node.column)
         color = LANE_COLORS[node.color_index % len(LANE_COLORS)]
         painter.setPen(QPen(color, 2.5))
-        painter.setBrush(QColor(255, 255, 255))
+        painter.setBrush(option.palette.base().color())
         painter.drawEllipse(QPointF(node_x, mid_y), NODE_RADIUS, NODE_RADIUS)
 
         # ── Ref label pills ───────────────────────────────────────────

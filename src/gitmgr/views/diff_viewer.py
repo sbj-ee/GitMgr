@@ -22,18 +22,15 @@ from PySide6.QtWidgets import (
 from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
 from gitmgr.syntax.code_highlighter import syntax_highlight_line
 from gitmgr.syntax.diff_highlighter import DiffHighlighter
+from gitmgr.utils.constants import mono_font
+from gitmgr.utils.theme import get_theme_colors, is_dark_theme
 
 
 def _syntax_hl(content: str, file_path: str) -> str | None:
     """Attempt syntax highlighting for a line of code."""
     if not file_path:
         return None
-    try:
-        from gitmgr.utils.theme import current_theme
-        dark = current_theme() == "dark"
-    except Exception:
-        dark = False
-    return syntax_highlight_line(content, file_path, dark_mode=dark)
+    return syntax_highlight_line(content, file_path, dark_mode=is_dark_theme())
 
 
 # ── Word-level diff highlighting ─────────────────────────────────────
@@ -91,6 +88,10 @@ def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
     old_parts = []
     new_parts = []
 
+    colors = get_theme_colors()
+    del_word = colors["diff_del_word"].name()
+    add_word = colors["diff_add_word"].name()
+
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         old_seg = html.escape(old_text[i1:i2])
         new_seg = html.escape(new_text[j1:j2])
@@ -100,18 +101,18 @@ def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
             new_parts.append(new_seg)
         elif tag == "replace":
             old_parts.append(
-                f"<span style='background-color:#ffc0c0;'>{old_seg}</span>"
+                f"<span style='background-color:{del_word};'>{old_seg}</span>"
             )
             new_parts.append(
-                f"<span style='background-color:#a0f0a0;'>{new_seg}</span>"
+                f"<span style='background-color:{add_word};'>{new_seg}</span>"
             )
         elif tag == "delete":
             old_parts.append(
-                f"<span style='background-color:#ffc0c0;'>{old_seg}</span>"
+                f"<span style='background-color:{del_word};'>{old_seg}</span>"
             )
         elif tag == "insert":
             new_parts.append(
-                f"<span style='background-color:#a0f0a0;'>{new_seg}</span>"
+                f"<span style='background-color:{add_word};'>{new_seg}</span>"
             )
 
     return "".join(old_parts), "".join(new_parts)
@@ -119,10 +120,7 @@ def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
 
 def _mono_font() -> QFont:
     """Create the standard monospace font for diff lines."""
-    font = QFont("Menlo", 12)
-    font.setStyleHint(QFont.StyleHint.Monospace)
-    font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
-    return font
+    return mono_font()
 
 
 # ── Unified Hunk Widget ─────────────────────────────────────────────
@@ -158,9 +156,13 @@ class HunkWidget(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(4, 2, 4, 2)
 
+        colors = get_theme_colors()
+        hunk_fg = colors["diff_hunk_fg"].name()
+        danger_fg = colors["danger_fg"].name()
+
         header_label = QLabel(hunk.header.strip())
         header_label.setStyleSheet(
-            "color: #0366d6; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
+            f"color: {hunk_fg}; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
         )
         header.addWidget(header_label)
 
@@ -190,7 +192,7 @@ class HunkWidget(QWidget):
                 self._discard_lines_btn = QPushButton("Discard Lines")
                 self._discard_lines_btn.setFixedHeight(22)
                 self._discard_lines_btn.setStyleSheet(
-                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
                 )
                 self._discard_lines_btn.clicked.connect(
                     self._on_discard_lines_action
@@ -205,7 +207,7 @@ class HunkWidget(QWidget):
                 discard_btn = QPushButton("Discard Hunk")
                 discard_btn.setFixedHeight(22)
                 discard_btn.setStyleSheet(
-                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
                 )
                 discard_btn.clicked.connect(
                     lambda: self.discard_clicked.emit(self._hunk_index)
@@ -299,14 +301,14 @@ class HunkWidget(QWidget):
         label.setFont(font)
         label.setTextFormat(Qt.TextFormat.RichText)
 
+        colors = get_theme_colors()
         if is_del:
-            label.setStyleSheet(
-                "background-color: #ffebe9; color: #24292e; padding: 0 4px;"
-            )
+            bg = colors["diff_del_bg"].name()
+            fg = colors["diff_del_fg"].name()
         else:
-            label.setStyleSheet(
-                "background-color: #e6ffec; color: #24292e; padding: 0 4px;"
-            )
+            bg = colors["diff_add_bg"].name()
+            fg = colors["diff_add_fg"].name()
+        label.setStyleSheet(f"background-color: {bg}; color: {fg}; padding: 0 4px;")
 
         row_layout.addWidget(label, stretch=1)
         self._line_checkboxes.append((line_idx, cb))
@@ -337,14 +339,15 @@ class HunkWidget(QWidget):
             label.setFont(font)
             label.setTextFormat(Qt.TextFormat.PlainText)
 
+        colors = get_theme_colors()
         if origin == "+":
-            label.setStyleSheet(
-                "background-color: #e6ffec; color: #24292e; padding: 0 4px;"
-            )
+            bg = colors["diff_add_bg"].name()
+            fg = colors["diff_add_fg"].name()
+            label.setStyleSheet(f"background-color: {bg}; color: {fg}; padding: 0 4px;")
         elif origin == "-":
-            label.setStyleSheet(
-                "background-color: #ffebe9; color: #24292e; padding: 0 4px;"
-            )
+            bg = colors["diff_del_bg"].name()
+            fg = colors["diff_del_fg"].name()
+            label.setStyleSheet(f"background-color: {bg}; color: {fg}; padding: 0 4px;")
 
         row_layout.addWidget(label, stretch=1)
 
@@ -365,6 +368,7 @@ class HunkWidget(QWidget):
         # Strip leading space for highlighting, re-add it for display
         raw = text[1:] if text.startswith(" ") else text
         highlighted = _syntax_hl(raw, self._file_path)
+        ctx_fg = get_theme_colors()["diff_context_fg"].name()
         if highlighted:
             label = QLabel(f" {highlighted}")
             label.setFont(font)
@@ -374,7 +378,7 @@ class HunkWidget(QWidget):
             label = QLabel(text)
             label.setFont(font)
             label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setStyleSheet("color: #6a737d; padding: 0 4px;")
+            label.setStyleSheet(f"color: {ctx_fg}; padding: 0 4px;")
         row_layout.addWidget(label, stretch=1)
         return row
 
@@ -428,11 +432,13 @@ class SplitHunkWidget(QWidget):
         outer.setSpacing(0)
 
         # Header
+        colors = get_theme_colors()
         header = QHBoxLayout()
         header.setContentsMargins(4, 2, 4, 2)
         header_label = QLabel(hunk.header.strip())
+        hunk_fg = colors["diff_hunk_fg"].name()
         header_label.setStyleSheet(
-            "color: #0366d6; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
+            f"color: {hunk_fg}; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
         )
         header.addWidget(header_label)
         header.addStretch()
@@ -440,10 +446,11 @@ class SplitHunkWidget(QWidget):
         if not read_only:
             # "Discard Hunk" button (only for unstaged hunks)
             if not is_staged:
+                danger_fg = colors["danger_fg"].name()
                 discard_btn = QPushButton("Discard Hunk")
                 discard_btn.setFixedHeight(22)
                 discard_btn.setStyleSheet(
-                    "font-size: 11px; padding: 0 8px; color: #d73a49;"
+                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
                 )
                 discard_btn.clicked.connect(
                     lambda: self.discard_clicked.emit(self._hunk_index)
@@ -470,7 +477,7 @@ class SplitHunkWidget(QWidget):
         # Vertical separator
         divider = QFrame()
         divider.setFrameShape(QFrame.Shape.VLine)
-        divider.setStyleSheet("color: #d0d7de;")
+        divider.setStyleSheet(f"color: {colors['diff_divider'].name()};")
         divider.setFixedWidth(1)
 
         right_panel = QVBoxLayout()
@@ -544,11 +551,12 @@ class SplitHunkWidget(QWidget):
         else:
             label.setTextFormat(Qt.TextFormat.PlainText)
 
+        colors = get_theme_colors()
         styles = {
-            "del": "background-color: #ffebe9; color: #24292e; padding: 0 4px;",
-            "add": "background-color: #e6ffec; color: #24292e; padding: 0 4px;",
-            "context": "color: #6a737d; padding: 0 4px;",
-            "blank": "background-color: #f6f8fa; padding: 0 4px;",
+            "del": f"background-color: {colors['diff_del_bg'].name()}; color: {colors['diff_del_fg'].name()}; padding: 0 4px;",
+            "add": f"background-color: {colors['diff_add_bg'].name()}; color: {colors['diff_add_fg'].name()}; padding: 0 4px;",
+            "context": f"color: {colors['diff_context_fg'].name()}; padding: 0 4px;",
+            "blank": f"background-color: {colors['diff_blank_bg'].name()}; padding: 0 4px;",
         }
         label.setStyleSheet(styles.get(kind, "padding: 0 4px;"))
         return label
@@ -623,7 +631,7 @@ class DiffViewer(QWidget):
         nav.setContentsMargins(4, 0, 4, 0)
 
         self._hunk_label = QLabel("")
-        self._hunk_label.setStyleSheet("color: #6a737d; font-size: 11px;")
+        self._hunk_label.setStyleSheet("font-size: 11px;")
         nav.addWidget(self._hunk_label)
         nav.addStretch()
 
@@ -654,8 +662,9 @@ class DiffViewer(QWidget):
         # Batch discard button (unstaged only)
         self._batch_discard_btn = QPushButton("Discard Selected")
         self._batch_discard_btn.setFixedHeight(22)
+        danger_color = get_theme_colors()["danger_fg"].name()
         self._batch_discard_btn.setStyleSheet(
-            "font-size: 11px; padding: 0 8px; color: #d73a49;"
+            f"font-size: 11px; padding: 0 8px; color: {danger_color};"
         )
         self._batch_discard_btn.clicked.connect(self._on_batch_discard)
         self._batch_discard_btn.hide()

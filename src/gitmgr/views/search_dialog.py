@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import CommitInfo
+from gitmgr.utils.constants import mono_font
 
 
 class SearchDialog(QDialog):
@@ -70,9 +70,7 @@ class SearchDialog(QDialog):
 
         self._result_list = QListWidget()
         self._result_list.setAlternatingRowColors(True)
-        font = QFont("Menlo", 11)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        font = mono_font()
         self._result_list.setFont(font)
         self._result_list.itemDoubleClicked.connect(self._on_item_double_clicked)
         layout.addWidget(self._result_list)

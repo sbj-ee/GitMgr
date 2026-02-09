@@ -10,9 +10,6 @@ from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem
 AHEAD_ROLE = Qt.ItemDataRole.UserRole + 10
 BEHIND_ROLE = Qt.ItemDataRole.UserRole + 11
 
-BADGE_COLOR = QColor("#888888")  # muted gray for badge text
-
-
 class SidebarBranchDelegate(QStyledItemDelegate):
     """Delegate that right-aligns ahead/behind badges on branch items."""
 
@@ -45,7 +42,9 @@ class SidebarBranchDelegate(QStyledItemDelegate):
             rect.height(),
         )
 
-        painter.setPen(BADGE_COLOR)
+        # Use theme-aware color for badge text
+        badge_color = option.palette.placeholderText().color()
+        painter.setPen(badge_color)
         painter.drawText(
             badge_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,

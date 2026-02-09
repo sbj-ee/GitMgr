@@ -1,4 +1,4 @@
-"""Dialog for managing Git credentials (store/remove/test GitHub PATs)."""
+"""Dialog and widget for managing Git credentials (store/remove/test GitHub PATs)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from gitmgr.core.credentials import (
@@ -23,22 +24,20 @@ from gitmgr.core.credentials import (
 )
 
 
-class CredentialsDialog(QDialog):
-    """Manage Git credential helper credentials for HTTPS remotes.
+class CredentialsWidget(QWidget):
+    """Widget for managing Git credential helper credentials for HTTPS remotes.
 
-    Allows storing, testing, and removing PATs via git's built-in
-    credential helper system (macOS Keychain, etc.).
+    Can be used standalone or embedded in a larger dialog (e.g., Preferences).
     """
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Manage Credentials")
-        self.setMinimumWidth(480)
         self._setup_ui()
         self._check_existing()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         # Host section
         host_group = QGroupBox("Remote Host")
@@ -88,14 +87,6 @@ class CredentialsDialog(QDialog):
 
         layout.addLayout(btn_layout)
 
-        # Close
-        close_layout = QHBoxLayout()
-        close_layout.addStretch()
-        close_btn = QPushButton("Close")
-        close_btn.clicked.connect(self.accept)
-        close_layout.addWidget(close_btn)
-        layout.addLayout(close_layout)
-
     @Slot()
     def _check_existing(self):
         """Check if credentials already exist for the current host."""
@@ -136,7 +127,6 @@ class CredentialsDialog(QDialog):
 
         self._test_btn.setEnabled(False)
         self._test_btn.setText("Testing...")
-        # Process events so button text updates before blocking call
         from PySide6.QtWidgets import QApplication
         QApplication.processEvents()
 
@@ -199,7 +189,6 @@ class CredentialsDialog(QDialog):
             )
             return
 
-        # Need the stored password for reject to work
         cred = get_stored_credential(host)
         if not cred:
             QMessageBox.information(
@@ -230,3 +219,22 @@ class CredentialsDialog(QDialog):
                 self, "Remove Failed",
                 "Failed to remove credentials.",
             )
+
+
+class CredentialsDialog(QDialog):
+    """Standalone dialog wrapping CredentialsWidget."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Manage Credentials")
+        self.setMinimumWidth(480)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(CredentialsWidget(self))
+
+        close_layout = QHBoxLayout()
+        close_layout.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        close_layout.addWidget(close_btn)
+        layout.addLayout(close_layout)

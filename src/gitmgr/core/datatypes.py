@@ -229,3 +229,16 @@ class PullRequestInfo:
     head_branch: str
     url: str
     is_draft: bool = False
+
+
+@dataclass(frozen=True)
+class SSHKeyInfo:
+    """Information about a discovered SSH key."""
+
+    name: str  # filename stem, e.g. "id_ed25519"
+    private_path: str
+    public_path: str  # empty if .pub missing
+    key_type: str  # "ed25519", "rsa", "ecdsa", "dsa", "unknown"
+    fingerprint: str  # "SHA256:..." or empty
+    comment: str  # from .pub file or empty
+    has_public_key: bool

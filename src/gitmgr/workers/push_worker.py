@@ -20,6 +20,7 @@ class PushWorker(BaseWorker):
         force: bool = False,
         username: str | None = None,
         password: str | None = None,
+        preferred_ssh_key: str | None = None,
     ):
         super().__init__()
         self._repo_path = repo_path
@@ -27,6 +28,7 @@ class PushWorker(BaseWorker):
         self._force = force
         self._username = username
         self._password = password
+        self._preferred_ssh_key = preferred_ssh_key
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
@@ -38,6 +40,7 @@ class PushWorker(BaseWorker):
             message_cb=self._on_message,
             username=self._username,
             password=self._password,
+            preferred_ssh_key=self._preferred_ssh_key,
         )
 
     def _on_progress(self, current, total, bytes_transferred):

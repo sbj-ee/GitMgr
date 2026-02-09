@@ -1,0 +1,459 @@
+"""Preferences dialog with General, Accounts, and SSH Keys tabs."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+from PySide6.QtCore import Signal, Slot
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from gitmgr.core.credentials import list_ssh_keys
+from gitmgr.core.datatypes import SSHKeyInfo
+from gitmgr.utils.settings import SettingsManager
+from gitmgr.utils.theme import apply_theme, available_themes, current_theme
+from gitmgr.views.credentials_dialog import CredentialsWidget
+
+
+class PreferencesDialog(QDialog):
+    """Application preferences with tabbed sections.
+
+    Tabs:
+    - General: Theme, font size, auto-fetch interval, auto-stash
+    - Accounts: HTTPS credential management
+    - SSH Keys: Key discovery, default key, per-host overrides, generate/copy
+    """
+
+    settings_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Preferences")
+        self.setMinimumSize(600, 500)
+        self._settings = SettingsManager()
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        tabs = QTabWidget()
+
+        self._general_tab = _GeneralTab(self._settings, self)
+        self._general_tab.setting_changed.connect(self.settings_changed.emit)
+        tabs.addTab(self._general_tab, "General")
+
+        self._accounts_tab = CredentialsWidget(self)
+        tabs.addTab(self._accounts_tab, "Accounts")
+
+        self._ssh_tab = _SSHKeysTab(self._settings, self)
+        self._ssh_tab.setting_changed.connect(self.settings_changed.emit)
+        tabs.addTab(self._ssh_tab, "SSH Keys")
+
+        layout.addWidget(tabs)
+
+        # Close button
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(close_btn)
+        layout.addLayout(btn_layout)
+
+
+class _GeneralTab(QWidget):
+    """General preferences: theme, font size, auto-fetch, diff mode, auto-stash."""
+
+    setting_changed = Signal()
+
+    def __init__(self, settings: SettingsManager, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+
+        # Theme
+        self._theme_combo = QComboBox()
+        themes = available_themes()
+        self._theme_combo.addItems(themes)
+        cur = current_theme()
+        if cur in themes:
+            self._theme_combo.setCurrentText(cur)
+        self._theme_combo.currentTextChanged.connect(self._on_theme_changed)
+        form.addRow("Theme:", self._theme_combo)
+
+        # Font size
+        self._font_spin = QSpinBox()
+        self._font_spin.setRange(8, 24)
+        self._font_spin.setValue(self._settings.font_size)
+        self._font_spin.valueChanged.connect(self._on_font_changed)
+        form.addRow("Font size:", self._font_spin)
+
+        # Auto-fetch interval
+        self._fetch_spin = QSpinBox()
+        self._fetch_spin.setRange(0, 3600)
+        self._fetch_spin.setSuffix(" seconds")
+        self._fetch_spin.setSpecialValueText("Disabled")
+        self._fetch_spin.setValue(self._settings.auto_fetch_interval_seconds)
+        self._fetch_spin.valueChanged.connect(self._on_fetch_changed)
+        form.addRow("Auto-fetch interval:", self._fetch_spin)
+
+        # Diff mode
+        self._diff_combo = QComboBox()
+        self._diff_combo.addItems(["unified", "side_by_side"])
+        self._diff_combo.setCurrentText(self._settings.diff_mode)
+        self._diff_combo.currentTextChanged.connect(self._on_diff_changed)
+        form.addRow("Diff mode:", self._diff_combo)
+
+        # Auto-stash
+        self._stash_check = QCheckBox("Stash dirty changes before checkout")
+        self._stash_check.setChecked(self._settings.auto_stash_enabled)
+        self._stash_check.toggled.connect(self._on_stash_changed)
+        form.addRow("Auto-stash:", self._stash_check)
+
+        layout.addLayout(form)
+        layout.addStretch()
+
+    @Slot(str)
+    def _on_theme_changed(self, name: str):
+        apply_theme(name)
+        self.setting_changed.emit()
+
+    @Slot(int)
+    def _on_font_changed(self, size: int):
+        self._settings.font_size = size
+        self.setting_changed.emit()
+
+    @Slot(int)
+    def _on_fetch_changed(self, seconds: int):
+        self._settings.auto_fetch_interval_seconds = seconds
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_diff_changed(self, mode: str):
+        self._settings.diff_mode = mode
+        self.setting_changed.emit()
+
+    @Slot(bool)
+    def _on_stash_changed(self, enabled: bool):
+        self._settings.auto_stash_enabled = enabled
+        self.setting_changed.emit()
+
+
+class _SSHKeysTab(QWidget):
+    """SSH key management: discovery, default key, per-host overrides, generate."""
+
+    setting_changed = Signal()
+
+    def __init__(self, settings: SettingsManager, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._keys: list[SSHKeyInfo] = []
+        self._setup_ui()
+        self._refresh_keys()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        # Discovered keys section
+        keys_group = QGroupBox("Discovered SSH Keys")
+        keys_layout = QVBoxLayout(keys_group)
+
+        self._keys_table = QTableWidget()
+        self._keys_table.setColumnCount(4)
+        self._keys_table.setHorizontalHeaderLabels(
+            ["Name", "Type", "Fingerprint", "Path"]
+        )
+        self._keys_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self._keys_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._keys_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch
+        )
+        self._keys_table.verticalHeader().hide()
+        keys_layout.addWidget(self._keys_table)
+
+        keys_btn_layout = QHBoxLayout()
+        refresh_btn = QPushButton("Refresh")
+        refresh_btn.clicked.connect(self._refresh_keys)
+        keys_btn_layout.addWidget(refresh_btn)
+
+        copy_btn = QPushButton("Copy Public Key")
+        copy_btn.clicked.connect(self._copy_public_key)
+        keys_btn_layout.addWidget(copy_btn)
+
+        generate_btn = QPushButton("Generate SSH Key...")
+        generate_btn.clicked.connect(self._generate_key)
+        keys_btn_layout.addWidget(generate_btn)
+
+        keys_btn_layout.addStretch()
+        keys_layout.addLayout(keys_btn_layout)
+        layout.addWidget(keys_group)
+
+        # Default key selection
+        default_group = QGroupBox("Default Key")
+        default_layout = QFormLayout(default_group)
+
+        self._default_combo = QComboBox()
+        self._default_combo.currentIndexChanged.connect(self._on_default_changed)
+        default_layout.addRow("Default SSH key:", self._default_combo)
+        layout.addWidget(default_group)
+
+        # Per-host overrides
+        host_group = QGroupBox("Per-Host Key Overrides")
+        host_layout = QVBoxLayout(host_group)
+
+        self._host_table = QTableWidget()
+        self._host_table.setColumnCount(2)
+        self._host_table.setHorizontalHeaderLabels(["Host", "Key"])
+        self._host_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self._host_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._host_table.horizontalHeader().setStretchLastSection(True)
+        self._host_table.verticalHeader().hide()
+        host_layout.addWidget(self._host_table)
+
+        host_btn_layout = QHBoxLayout()
+        self._host_edit = QLineEdit()
+        self._host_edit.setPlaceholderText("hostname (e.g. github.com)")
+        host_btn_layout.addWidget(self._host_edit)
+
+        self._host_key_combo = QComboBox()
+        host_btn_layout.addWidget(self._host_key_combo)
+
+        add_btn = QPushButton("Add")
+        add_btn.clicked.connect(self._add_host_override)
+        host_btn_layout.addWidget(add_btn)
+
+        remove_btn = QPushButton("Remove")
+        remove_btn.clicked.connect(self._remove_host_override)
+        host_btn_layout.addWidget(remove_btn)
+
+        host_layout.addLayout(host_btn_layout)
+        layout.addWidget(host_group)
+
+    @Slot()
+    def _refresh_keys(self):
+        """Re-scan SSH keys and update all UI elements."""
+        self._keys = list_ssh_keys()
+        self._keys_table.setRowCount(len(self._keys))
+        for row, key in enumerate(self._keys):
+            self._keys_table.setItem(row, 0, QTableWidgetItem(key.name))
+            self._keys_table.setItem(row, 1, QTableWidgetItem(key.key_type))
+            self._keys_table.setItem(row, 2, QTableWidgetItem(key.fingerprint))
+            self._keys_table.setItem(row, 3, QTableWidgetItem(key.private_path))
+
+        # Update default key combo
+        self._default_combo.blockSignals(True)
+        self._default_combo.clear()
+        self._default_combo.addItem("(Auto-detect)", "")
+        for key in self._keys:
+            self._default_combo.addItem(key.name, key.private_path)
+        # Restore saved selection
+        saved = self._settings.default_ssh_key
+        for i in range(self._default_combo.count()):
+            if self._default_combo.itemData(i) == saved:
+                self._default_combo.setCurrentIndex(i)
+                break
+        self._default_combo.blockSignals(False)
+
+        # Update host key combo
+        self._host_key_combo.clear()
+        for key in self._keys:
+            self._host_key_combo.addItem(key.name, key.private_path)
+
+        # Refresh host overrides table
+        self._refresh_host_table()
+
+    def _refresh_host_table(self):
+        """Reload per-host overrides from settings."""
+        host_keys = self._settings.ssh_host_keys
+        self._host_table.setRowCount(len(host_keys))
+        for row, (host, key_path) in enumerate(host_keys.items()):
+            self._host_table.setItem(row, 0, QTableWidgetItem(host))
+            # Show key name if we can match it
+            name = os.path.basename(key_path)
+            self._host_table.setItem(row, 1, QTableWidgetItem(name))
+
+    @Slot()
+    def _copy_public_key(self):
+        """Copy the selected key's public key to clipboard."""
+        row = self._keys_table.currentRow()
+        if row < 0 or row >= len(self._keys):
+            QMessageBox.information(self, "No Key Selected", "Select a key first.")
+            return
+        key = self._keys[row]
+        if not key.has_public_key:
+            QMessageBox.warning(
+                self, "No Public Key",
+                f"Key '{key.name}' has no .pub file.",
+            )
+            return
+        try:
+            content = open(key.public_path).read().strip()
+            clipboard = QApplication.clipboard()
+            clipboard.setText(content)
+            QMessageBox.information(
+                self, "Copied",
+                f"Public key for '{key.name}' copied to clipboard.",
+            )
+        except OSError as exc:
+            QMessageBox.warning(self, "Error", str(exc))
+
+    @Slot()
+    def _generate_key(self):
+        """Generate a new SSH key via ssh-keygen."""
+        dialog = _GenerateKeyDialog(self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+
+        key_type = dialog.key_type
+        comment = dialog.comment
+        passphrase = dialog.passphrase
+
+        ssh_dir = os.path.expanduser("~/.ssh")
+        os.makedirs(ssh_dir, exist_ok=True)
+
+        # Determine filename
+        name = f"id_{key_type}" if key_type in ("ed25519", "rsa") else f"id_{key_type}"
+        path = os.path.join(ssh_dir, name)
+
+        # Avoid overwriting existing keys
+        if os.path.exists(path):
+            counter = 2
+            while os.path.exists(f"{path}_{counter}"):
+                counter += 1
+            path = f"{path}_{counter}"
+
+        cmd = ["ssh-keygen", "-t", key_type, "-f", path, "-N", passphrase]
+        if comment:
+            cmd.extend(["-C", comment])
+
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=30,
+            )
+            if result.returncode != 0:
+                QMessageBox.warning(
+                    self, "Generation Failed",
+                    f"ssh-keygen failed:\n{result.stderr}",
+                )
+                return
+            QMessageBox.information(
+                self, "Key Generated",
+                f"SSH key generated at:\n{path}",
+            )
+            self._refresh_keys()
+        except FileNotFoundError:
+            QMessageBox.warning(
+                self, "ssh-keygen Not Found",
+                "ssh-keygen is not installed or not in PATH.",
+            )
+        except subprocess.TimeoutExpired:
+            QMessageBox.warning(self, "Timeout", "Key generation timed out.")
+
+    @Slot(int)
+    def _on_default_changed(self, index: int):
+        key_path = self._default_combo.itemData(index) or ""
+        self._settings.default_ssh_key = key_path
+        self.setting_changed.emit()
+
+    @Slot()
+    def _add_host_override(self):
+        host = self._host_edit.text().strip()
+        if not host:
+            return
+        key_path = self._host_key_combo.currentData()
+        if not key_path:
+            return
+        self._settings.set_ssh_host_key(host, key_path)
+        self._host_edit.clear()
+        self._refresh_host_table()
+        self.setting_changed.emit()
+
+    @Slot()
+    def _remove_host_override(self):
+        row = self._host_table.currentRow()
+        if row < 0:
+            return
+        host_item = self._host_table.item(row, 0)
+        if host_item:
+            self._settings.remove_ssh_host_key(host_item.text())
+            self._refresh_host_table()
+            self.setting_changed.emit()
+
+
+class _GenerateKeyDialog(QDialog):
+    """Small dialog for SSH key generation parameters."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Generate SSH Key")
+        self.setMinimumWidth(400)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self._type_combo = QComboBox()
+        self._type_combo.addItems(["ed25519", "rsa"])
+        form.addRow("Key type:", self._type_combo)
+
+        self._comment_edit = QLineEdit()
+        self._comment_edit.setPlaceholderText("user@host (optional)")
+        form.addRow("Comment:", self._comment_edit)
+
+        self._passphrase_edit = QLineEdit()
+        self._passphrase_edit.setPlaceholderText("Leave empty for no passphrase")
+        self._passphrase_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow("Passphrase:", self._passphrase_edit)
+
+        layout.addLayout(form)
+
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        btn_layout.addWidget(cancel_btn)
+        ok_btn = QPushButton("Generate")
+        ok_btn.setDefault(True)
+        ok_btn.clicked.connect(self.accept)
+        btn_layout.addWidget(ok_btn)
+        layout.addLayout(btn_layout)
+
+    @property
+    def key_type(self) -> str:
+        return self._type_combo.currentText()
+
+    @property
+    def comment(self) -> str:
+        return self._comment_edit.text().strip()
+
+    @property
+    def passphrase(self) -> str:
+        return self._passphrase_edit.text()

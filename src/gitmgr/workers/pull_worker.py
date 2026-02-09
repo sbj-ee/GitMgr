@@ -21,6 +21,7 @@ class PullWorker(BaseWorker):
         username: str | None = None,
         password: str | None = None,
         rebase: bool = False,
+        preferred_ssh_key: str | None = None,
     ):
         super().__init__()
         self._repo_path = repo_path
@@ -28,6 +29,7 @@ class PullWorker(BaseWorker):
         self._username = username
         self._password = password
         self._rebase = rebase
+        self._preferred_ssh_key = preferred_ssh_key
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
@@ -39,6 +41,7 @@ class PullWorker(BaseWorker):
             username=self._username,
             password=self._password,
             rebase=self._rebase,
+            preferred_ssh_key=self._preferred_ssh_key,
         )
 
     def _on_progress(self, received, total, bytes_transferred):

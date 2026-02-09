@@ -60,3 +60,30 @@ class SettingsManager:
     @auto_stash_enabled.setter
     def auto_stash_enabled(self, enabled: bool):
         self._settings.setValue("branch/auto_stash", enabled)
+
+    @property
+    def default_ssh_key(self) -> str:
+        """Path to the default SSH private key, or empty for auto-detect."""
+        return self._settings.value("ssh/default_key", "")
+
+    @default_ssh_key.setter
+    def default_ssh_key(self, path: str):
+        self._settings.setValue("ssh/default_key", path)
+
+    @property
+    def ssh_host_keys(self) -> dict[str, str]:
+        """Per-host SSH key overrides. Maps hostname -> private key path."""
+        self._settings.beginGroup("ssh/host_keys")
+        result = {}
+        for key in self._settings.childKeys():
+            result[key] = self._settings.value(key, "")
+        self._settings.endGroup()
+        return result
+
+    def set_ssh_host_key(self, host: str, key_path: str):
+        """Set a per-host SSH key override."""
+        self._settings.setValue(f"ssh/host_keys/{host}", key_path)
+
+    def remove_ssh_host_key(self, host: str):
+        """Remove a per-host SSH key override."""
+        self._settings.remove(f"ssh/host_keys/{host}")

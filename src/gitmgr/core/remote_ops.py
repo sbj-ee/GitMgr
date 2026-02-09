@@ -29,6 +29,7 @@ class RemoteEngine:
         message_cb: Optional[Callable[[str], None]] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        preferred_ssh_key: Optional[str] = None,
     ) -> dict:
         """Fetch from a remote.
 
@@ -48,7 +49,9 @@ class RemoteEngine:
         except KeyError:
             raise RemoteError(f"Remote not found: {remote_name}")
 
-        callbacks = self._make_callbacks(progress_cb, message_cb, username, password)
+        callbacks = self._make_callbacks(
+            progress_cb, message_cb, username, password, preferred_ssh_key,
+        )
 
         try:
             if message_cb:
@@ -84,6 +87,7 @@ class RemoteEngine:
         message_cb: Optional[Callable[[str], None]] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        preferred_ssh_key: Optional[str] = None,
     ) -> dict:
         """Push to a remote.
 
@@ -113,7 +117,9 @@ class RemoteEngine:
             prefix = "+" if force else ""
             refspec = f"{prefix}refs/heads/{branch}:refs/heads/{branch}"
 
-        callbacks = self._make_callbacks(progress_cb, message_cb, username, password)
+        callbacks = self._make_callbacks(
+            progress_cb, message_cb, username, password, preferred_ssh_key,
+        )
 
         try:
             if message_cb:
@@ -143,6 +149,7 @@ class RemoteEngine:
         username: Optional[str] = None,
         password: Optional[str] = None,
         rebase: bool = False,
+        preferred_ssh_key: Optional[str] = None,
     ) -> dict:
         """Pull from a remote (fetch + merge/fast-forward/rebase).
 
@@ -162,7 +169,8 @@ class RemoteEngine:
         """
         # Step 1: Fetch
         fetch_result = self.fetch(
-            remote_name, progress_cb, message_cb, username, password
+            remote_name, progress_cb, message_cb, username, password,
+            preferred_ssh_key=preferred_ssh_key,
         )
 
         # Step 2: Merge or rebase the tracking branch
@@ -349,9 +357,13 @@ class RemoteEngine:
         message_cb: Optional[Callable] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        preferred_ssh_key: Optional[str] = None,
     ) -> pygit2.RemoteCallbacks:
         """Create pygit2 RemoteCallbacks with credential and progress support."""
-        cred_cb = make_credentials_callback(username=username, password=password)
+        cred_cb = make_credentials_callback(
+            username=username, password=password,
+            preferred_ssh_key=preferred_ssh_key,
+        )
 
         callbacks = pygit2.RemoteCallbacks(credentials=cred_cb)
 

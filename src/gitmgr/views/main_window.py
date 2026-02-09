@@ -426,9 +426,11 @@ class MainWindow(QMainWindow):
         remote_menu.setEnabled(False)
         self._remote_menu = remote_menu
 
-        cred_action = QAction("Manage &Credentials...", self)
-        cred_action.triggered.connect(self._on_manage_credentials)
-        remote_menu.addAction(cred_action)
+        pref_action = QAction("&Preferences...", self)
+        pref_action.setShortcut(QKeySequence("Ctrl+,"))
+        pref_action.setMenuRole(QAction.MenuRole.PreferencesRole)
+        pref_action.triggered.connect(self._on_preferences)
+        remote_menu.addAction(pref_action)
 
         # View menu
         view_menu = menubar.addMenu("&View")
@@ -621,8 +623,8 @@ class MainWindow(QMainWindow):
                 self._on_show_reflog, "Ctrl+3", category="View",
             ),
             PaletteCommand(
-                "Manage Credentials", "Store or remove GitHub credentials",
-                self._on_manage_credentials, "", category="Remote",
+                "Preferences", "Open application preferences",
+                self._on_preferences, "Ctrl+,", category="Application",
                 requires_repo=False,
             ),
             PaletteCommand(
@@ -2202,6 +2204,7 @@ class MainWindow(QMainWindow):
         self._progress_widget.start("Fetching...")
         worker = FetchWorker(
             self._repo_path, username=username, password=password,
+            preferred_ssh_key=self._resolve_ssh_key(),
         )
         worker.signals.progress.connect(self._progress_widget.update_progress)
         worker.signals.message.connect(self._progress_widget.update_message)
@@ -2300,6 +2303,7 @@ class MainWindow(QMainWindow):
         self._progress_widget.start("Pushing...")
         worker = PushWorker(
             self._repo_path, username=username, password=password,
+            preferred_ssh_key=self._resolve_ssh_key(),
         )
         worker.signals.progress.connect(self._progress_widget.update_progress)
         worker.signals.message.connect(self._progress_widget.update_message)
@@ -2343,6 +2347,7 @@ class MainWindow(QMainWindow):
         worker = PullWorker(
             self._repo_path, username=username, password=password,
             rebase=rebase,
+            preferred_ssh_key=self._resolve_ssh_key(),
         )
         worker.signals.progress.connect(self._progress_widget.update_progress)
         worker.signals.message.connect(self._progress_widget.update_message)
@@ -2370,12 +2375,52 @@ class MainWindow(QMainWindow):
     # ── Credential management ────────────────────────────────────────
 
     @Slot()
-    def _on_manage_credentials(self):
-        """Show the credential management dialog."""
-        from gitmgr.views.credentials_dialog import CredentialsDialog
+    def _on_preferences(self):
+        """Show the preferences dialog."""
+        from gitmgr.views.preferences_dialog import PreferencesDialog
 
-        dialog = CredentialsDialog(parent=self)
+        dialog = PreferencesDialog(parent=self)
+        dialog.settings_changed.connect(self._apply_settings)
         dialog.exec()
+
+    def _apply_settings(self):
+        """Apply changed settings immediately."""
+        from gitmgr.utils.settings import SettingsManager
+
+        settings = SettingsManager()
+
+        # Auto-fetch interval
+        interval = settings.auto_fetch_interval_seconds
+        if interval > 0:
+            self._auto_fetch_timer.setInterval(interval * 1000)
+            if not self._auto_fetch_timer.isActive() and self._repo_path:
+                self._auto_fetch_timer.start()
+        else:
+            self._auto_fetch_timer.stop()
+
+        # Auto-stash toggle sync
+        self._auto_stash_action.setChecked(settings.auto_stash_enabled)
+
+        # Theme menu sync
+        self._sync_theme_menu()
+
+    def _resolve_ssh_key(self) -> str | None:
+        """Determine the SSH key to use for the current remote."""
+        from gitmgr.core.credentials import _extract_host
+        from gitmgr.utils.settings import SettingsManager
+
+        settings = SettingsManager()
+        # Check per-host override first
+        if self._repo:
+            remotes = self._repo.list_remotes()
+            if remotes:
+                host = _extract_host(remotes[0].url)
+                host_keys = settings.ssh_host_keys
+                if host in host_keys:
+                    return host_keys[host]
+        # Fall back to default key
+        default = settings.default_ssh_key
+        return default if default else None
 
     def _on_remote_error(self, message: str, traceback_str: str, operation: str):
         """Handle remote operation errors, prompting for credentials on auth failure."""

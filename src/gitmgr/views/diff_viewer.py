@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -636,6 +637,8 @@ class DiffViewer(QWidget):
     unstage_lines_requested = Signal(int, object)
     discard_lines_requested = Signal(int, object)
     external_diff_requested = Signal()
+    whitespace_toggled = Signal(bool)
+    context_lines_changed = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -721,6 +724,30 @@ class DiffViewer(QWidget):
         self._batch_discard_btn.clicked.connect(self._on_batch_discard)
         self._batch_discard_btn.hide()
         nav.addWidget(self._batch_discard_btn)
+
+        # Whitespace toggle
+        self._ws_toggle = QPushButton("WS")
+        self._ws_toggle.setFixedHeight(22)
+        self._ws_toggle.setFixedWidth(36)
+        self._ws_toggle.setCheckable(True)
+        self._ws_toggle.setStyleSheet("font-size: 11px;")
+        self._ws_toggle.setToolTip("Ignore whitespace changes")
+        self._ws_toggle.toggled.connect(self.whitespace_toggled)
+        nav.addWidget(self._ws_toggle)
+
+        # Context lines spinner
+        ctx_label = QLabel("Ctx:")
+        ctx_label.setStyleSheet("font-size: 11px;")
+        nav.addWidget(ctx_label)
+        self._ctx_spinner = QSpinBox()
+        self._ctx_spinner.setRange(1, 20)
+        self._ctx_spinner.setValue(3)
+        self._ctx_spinner.setFixedHeight(22)
+        self._ctx_spinner.setFixedWidth(50)
+        self._ctx_spinner.setStyleSheet("font-size: 11px;")
+        self._ctx_spinner.setToolTip("Number of context lines")
+        self._ctx_spinner.valueChanged.connect(self.context_lines_changed)
+        nav.addWidget(self._ctx_spinner)
 
         layout.addLayout(nav)
 

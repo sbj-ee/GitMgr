@@ -165,6 +165,13 @@ class MainWindow(QMainWindow):
         self._sidebar.branch_merge_drag_requested.connect(
             self._on_merge_branch_drag
         )
+        self._sidebar.remote_add_requested.connect(self._on_add_remote)
+        self._sidebar.remote_edit_requested.connect(self._on_edit_remote)
+        self._sidebar.remote_remove_requested.connect(self._on_remove_remote)
+        self._sidebar.remote_branch_delete_requested.connect(
+            self._on_delete_remote_branch
+        )
+        self._sidebar.remote_prune_requested.connect(self._on_prune_remote)
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
@@ -205,6 +212,12 @@ class MainWindow(QMainWindow):
             self._on_checkout_file_from_commit
         )
         self._history_view.export_zip_requested.connect(self._on_export_zip)
+        self._history_view.revert_requested.connect(self._on_revert_commit)
+        self._history_view.reset_requested.connect(self._on_reset_to_commit)
+        self._history_view.compare_commits_requested.connect(
+            self._on_compare_commits
+        )
+        self._history_view.pickaxe_requested.connect(self._on_pickaxe_search)
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -256,6 +269,13 @@ class MainWindow(QMainWindow):
         self._revision_browser = RevisionBrowserView()
         self._center_stack.addWidget(self._revision_browser)
 
+        # Grep panel (page 9)
+        from gitmgr.views.grep_panel import GrepPanel
+        self._grep_panel = GrepPanel()
+        self._grep_panel.search_requested.connect(self._on_grep_search)
+        self._grep_panel.result_selected.connect(self._on_grep_result_selected)
+        self._center_stack.addWidget(self._grep_panel)
+
         center_layout.addWidget(self._center_stack, stretch=3)
 
         # Commit panel at bottom of center
@@ -287,6 +307,9 @@ class MainWindow(QMainWindow):
         self._right_stack.addWidget(self._commit_detail)  # page 1
 
         self._blame_view = BlameView()
+        self._blame_view.commit_reveal_requested.connect(
+            self._on_blame_reveal_commit
+        )
         self._right_stack.addWidget(self._blame_view)  # page 2
 
         self._image_diff_view = ImageDiffView()
@@ -385,6 +408,20 @@ class MainWindow(QMainWindow):
         search_action.triggered.connect(self._on_search)
         repo_menu.addAction(search_action)
         self._search_action = search_action
+
+        grep_action = QAction("Search in &Files...", self)
+        grep_action.setShortcut(QKeySequence("Ctrl+Shift+G"))
+        grep_action.setEnabled(False)
+        grep_action.triggered.connect(self._on_show_grep_panel)
+        repo_menu.addAction(grep_action)
+        self._grep_action = grep_action
+
+        terminal_action = QAction("Open in &Terminal", self)
+        terminal_action.setShortcut(QKeySequence("Ctrl+Alt+T"))
+        terminal_action.setEnabled(False)
+        terminal_action.triggered.connect(self._on_open_terminal)
+        repo_menu.addAction(terminal_action)
+        self._terminal_action = terminal_action
 
         repo_menu.addSeparator()
 
@@ -1108,6 +1145,8 @@ class MainWindow(QMainWindow):
         self._stash_action.setEnabled(True)
         self._refresh_action.setEnabled(True)
         self._search_action.setEnabled(True)
+        self._grep_action.setEnabled(True)
+        self._terminal_action.setEnabled(True)
         self._undo_commit_action.setEnabled(True)
         self._compare_branches_action.setEnabled(True)
         self._apply_patch_action.setEnabled(True)
@@ -1641,16 +1680,21 @@ class MainWindow(QMainWindow):
         """Show dialog to create a new tag."""
         if not self._repo_path:
             return
-        from PySide6.QtWidgets import QInputDialog
-        name, ok = QInputDialog.getText(self, "Create Tag", "Tag name:")
-        if not ok or not name.strip():
+        from gitmgr.views.create_tag_dialog import CreateTagDialog
+        dialog = CreateTagDialog(self)
+        if not dialog.exec():
             return
+        name = dialog.tag_name()
         try:
             repo = pygit2.Repository(self._repo_path)
             engine = TagEngine(repo)
-            engine.create_lightweight(name.strip())
+            if dialog.is_annotated():
+                engine.create_annotated(name, dialog.tag_message())
+            else:
+                engine.create_lightweight(name)
             self._refresh_sidebar()
-            self.statusBar().showMessage(f"Created tag: {name.strip()}", 3000)
+            tag_type = "annotated " if dialog.is_annotated() else ""
+            self.statusBar().showMessage(f"Created {tag_type}tag: {name}", 3000)
         except Exception as exc:
             logger.error("Create tag failed: {}", exc)
             QMessageBox.warning(self, "Create Tag Failed", str(exc))
@@ -3562,6 +3606,233 @@ class MainWindow(QMainWindow):
                 self._on_merge_branch(source)
             except Exception as e:
                 QMessageBox.warning(self, "Merge Failed", str(e))
+
+    # ── TP14: Revert & Reset ─────────────────────────────────────────
+
+    @Slot(str)
+    def _on_revert_commit(self, oid: str):
+        """Revert a commit."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = CommitEngine(repo)
+            new_oid = engine.revert_commit(oid)
+            self._refresh_status()
+            self._refresh_history()
+            self.statusBar().showMessage(
+                f"Reverted {oid[:8]} -> {new_oid[:8]}", 3000
+            )
+        except Exception as exc:
+            logger.error("Revert failed: {}", exc)
+            QMessageBox.warning(self, "Revert Failed", str(exc))
+
+    @Slot(str, str)
+    def _on_reset_to_commit(self, oid: str, mode: str):
+        """Reset HEAD to a commit."""
+        if not self._repo_path:
+            return
+        if mode == "hard":
+            reply = QMessageBox.question(
+                self,
+                "Hard Reset",
+                f"Hard reset will discard ALL uncommitted changes.\n\n"
+                f"Reset to {oid[:8]}?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = CommitEngine(repo)
+            engine.reset_to_commit(oid, mode)
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Reset ({mode}) to {oid[:8]}", 3000
+            )
+        except Exception as exc:
+            logger.error("Reset failed: {}", exc)
+            QMessageBox.warning(self, "Reset Failed", str(exc))
+
+    # ── TP14: Remote Management ───────────────────────────────────────
+
+    @Slot(str, str)
+    def _on_add_remote(self, name: str, url: str):
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RemoteEngine(repo)
+            engine.add_remote(name, url)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Added remote: {name}", 3000)
+        except Exception as exc:
+            logger.error("Add remote failed: {}", exc)
+            QMessageBox.warning(self, "Add Remote Failed", str(exc))
+
+    @Slot(str, str)
+    def _on_edit_remote(self, name: str, new_url: str):
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RemoteEngine(repo)
+            engine.edit_remote_url(name, new_url)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Updated remote: {name}", 3000)
+        except Exception as exc:
+            logger.error("Edit remote failed: {}", exc)
+            QMessageBox.warning(self, "Edit Remote Failed", str(exc))
+
+    @Slot(str)
+    def _on_remove_remote(self, name: str):
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self, "Remove Remote",
+            f"Remove remote '{name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RemoteEngine(repo)
+            engine.remove_remote(name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(f"Removed remote: {name}", 3000)
+        except Exception as exc:
+            logger.error("Remove remote failed: {}", exc)
+            QMessageBox.warning(self, "Remove Remote Failed", str(exc))
+
+    @Slot(str, str)
+    def _on_delete_remote_branch(self, remote_name: str, branch_name: str):
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self, "Delete Remote Branch",
+            f"Delete '{branch_name}' from '{remote_name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RemoteEngine(repo)
+            engine.delete_remote_branch(remote_name, branch_name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Deleted {remote_name}/{branch_name}", 3000
+            )
+        except Exception as exc:
+            logger.error("Delete remote branch failed: {}", exc)
+            QMessageBox.warning(self, "Delete Remote Branch Failed", str(exc))
+
+    @Slot(str)
+    def _on_prune_remote(self, remote_name: str):
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = RemoteEngine(repo)
+            engine.prune_remote(remote_name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Pruned remote: {remote_name}", 3000
+            )
+        except Exception as exc:
+            logger.error("Prune remote failed: {}", exc)
+            QMessageBox.warning(self, "Prune Failed", str(exc))
+
+    # ── TP14: Compare Commits ─────────────────────────────────────────
+
+    @Slot(str, str)
+    def _on_compare_commits(self, oid_a: str, oid_b: str):
+        """Show diff between two commits."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            from gitmgr.core.diff_engine import DiffEngine
+            engine = DiffEngine(repo)
+            diffs = engine.diff_between_commits(oid_a, oid_b)
+            if diffs:
+                self._diff_viewer.set_read_only(True)
+                self._diff_viewer.display_diff(diffs[0], is_staged=False)
+            self.statusBar().showMessage(
+                f"Comparing {oid_a[:8]}..{oid_b[:8]} ({len(diffs)} files)", 3000
+            )
+        except Exception as exc:
+            logger.error("Compare commits failed: {}", exc)
+            QMessageBox.warning(self, "Compare Failed", str(exc))
+
+    # ── TP14: Blame Navigate ──────────────────────────────────────────
+
+    @Slot(str)
+    def _on_blame_reveal_commit(self, oid: str):
+        """Switch to history view and reveal a commit from blame."""
+        self._navigate_to_page(1)  # History page
+        self._history_view.select_commit_by_oid(oid)
+
+    # ── TP14: Search (Grep + Pickaxe) ────────────────────────────────
+
+    @Slot()
+    def _on_show_grep_panel(self):
+        """Show the grep search panel."""
+        self._navigate_to_page(9)
+        self._grep_panel._search_input.setFocus()
+
+    @Slot(str, bool)
+    def _on_grep_search(self, pattern: str, case_sensitive: bool):
+        """Run git grep and display results."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.search_ops import SearchEngine
+            engine = SearchEngine(self._repo_path)
+            results = engine.grep(pattern, case_sensitive=case_sensitive)
+            self._grep_panel.display_results(results)
+        except Exception as exc:
+            logger.error("Grep failed: {}", exc)
+            QMessageBox.warning(self, "Search Failed", str(exc))
+
+    @Slot(str, int)
+    def _on_grep_result_selected(self, path: str, line_number: int):
+        """Handle click on a grep result."""
+        self.statusBar().showMessage(f"{path}:{line_number}", 3000)
+
+    @Slot(str)
+    def _on_pickaxe_search(self, text: str):
+        """Run pickaxe search and show results in history."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.search_ops import SearchEngine
+            engine = SearchEngine(self._repo_path)
+            results = engine.pickaxe(text)
+            self.statusBar().showMessage(
+                f"Pickaxe: {len(results)} commits found for '{text}'", 5000
+            )
+        except Exception as exc:
+            logger.error("Pickaxe search failed: {}", exc)
+            QMessageBox.warning(self, "Search Failed", str(exc))
+
+    # ── TP14: Terminal ────────────────────────────────────────────────
+
+    @Slot()
+    def _on_open_terminal(self):
+        """Open a terminal at the repo root."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.terminal_ops import open_terminal
+            open_terminal(self._repo_path)
+            self.statusBar().showMessage("Opened terminal", 2000)
+        except Exception as exc:
+            logger.error("Open terminal failed: {}", exc)
+            QMessageBox.warning(self, "Terminal Error", str(exc))
 
     @Slot()
     def _on_about(self):

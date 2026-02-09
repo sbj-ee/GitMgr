@@ -211,6 +211,93 @@ class CommitEngine:
             except pygit2.GitError as exc:
                 raise CommitError(f"Failed to undo commit: {exc}") from exc
 
+    def revert_commit(self, oid_str: str) -> str:
+        """Create an inverse commit that undoes the given commit's changes.
+
+        Uses repo.revert() then creates commit if no conflicts.
+        Returns new commit OID. Raises CommitError on conflict or failure.
+        """
+        with self._lock:
+            try:
+                oid = pygit2.Oid(hex=oid_str)
+                commit = self._repo.get(oid)
+                if commit is None or not isinstance(commit, pygit2.Commit):
+                    raise CommitError(f"Commit not found: {oid_str}")
+
+                self._repo.revert(commit)
+
+                if self._repo.index.conflicts:
+                    conflict_paths = []
+                    for entry in self._repo.index.conflicts:
+                        for e in entry:
+                            if e is not None:
+                                conflict_paths.append(e.path)
+                                break
+                    raise CommitError(
+                        f"Revert conflicts in: {', '.join(conflict_paths)}"
+                    )
+
+                # Auto-revert succeeded, create commit
+                committer = self._default_signature()
+                tree_oid = self._repo.index.write_tree()
+                head_oid = self._repo.head.target
+
+                new_oid = self._repo.create_commit(
+                    "HEAD",
+                    commit.author,
+                    committer,
+                    f"Revert \"{commit.message.strip().splitlines()[0]}\"\n\n"
+                    f"This reverts commit {oid_str}.",
+                    tree_oid,
+                    [head_oid],
+                )
+                self._repo.state_cleanup()
+
+                logger.info("Reverted {} -> {}", oid_str[:8], str(new_oid)[:8])
+                return str(new_oid)
+            except CommitError:
+                raise
+            except pygit2.GitError as exc:
+                raise CommitError(f"Revert failed: {exc}") from exc
+
+    def reset_to_commit(self, oid_str: str, mode: str = "mixed") -> str:
+        """Reset HEAD to the given commit.
+
+        Args:
+            oid_str: Target commit OID.
+            mode: "soft", "mixed", or "hard".
+
+        Returns target OID.
+        Raises CommitError on failure.
+        """
+        with self._lock:
+            try:
+                oid = pygit2.Oid(hex=oid_str)
+                commit = self._repo.get(oid)
+                if commit is None or not isinstance(commit, pygit2.Commit):
+                    raise CommitError(f"Commit not found: {oid_str}")
+
+                reset_types = {
+                    "soft": pygit2.GIT_RESET_SOFT,
+                    "mixed": pygit2.GIT_RESET_MIXED,
+                    "hard": pygit2.GIT_RESET_HARD,
+                }
+                reset_type = reset_types.get(mode)
+                if reset_type is None:
+                    raise CommitError(f"Invalid reset mode: {mode}")
+
+                self._repo.reset(oid, reset_type)
+
+                logger.info(
+                    "Reset {} to {} ({})",
+                    self._repo.head.shorthand, oid_str[:8], mode,
+                )
+                return oid_str
+            except CommitError:
+                raise
+            except pygit2.GitError as exc:
+                raise CommitError(f"Reset failed: {exc}") from exc
+
     def _default_signature(self) -> pygit2.Signature:
         """Get the default signature from repo config."""
         try:

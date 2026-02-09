@@ -492,6 +492,75 @@ class RemoteEngine:
                 f"Force push to {remote_name} failed: {exc}"
             ) from exc
 
+    def add_remote(self, name: str, url: str) -> None:
+        """Add a new remote."""
+        with self._lock:
+            try:
+                self._repo.remotes.create(name, url)
+                logger.info("Added remote: {} -> {}", name, url)
+            except (pygit2.AlreadyExistsError, ValueError) as exc:
+                if "already exists" in str(exc):
+                    raise RemoteError(f"Remote '{name}' already exists")
+                raise RemoteError(f"Failed to add remote: {exc}") from exc
+            except pygit2.GitError as exc:
+                raise RemoteError(f"Failed to add remote: {exc}") from exc
+
+    def edit_remote_url(self, name: str, new_url: str) -> None:
+        """Change the URL of an existing remote."""
+        with self._lock:
+            try:
+                self._repo.remotes.set_url(name, new_url)
+                logger.info("Updated remote {} URL to {}", name, new_url)
+            except pygit2.GitError as exc:
+                raise RemoteError(f"Failed to edit remote URL: {exc}") from exc
+
+    def remove_remote(self, name: str) -> None:
+        """Remove a remote."""
+        with self._lock:
+            try:
+                self._repo.remotes.delete(name)
+                logger.info("Removed remote: {}", name)
+            except pygit2.GitError as exc:
+                raise RemoteError(f"Failed to remove remote: {exc}") from exc
+
+    def delete_remote_branch(self, remote_name: str, branch_name: str) -> None:
+        """Delete a branch from the remote."""
+        import subprocess
+        try:
+            result = subprocess.run(
+                ["git", "push", remote_name, "--delete", branch_name],
+                cwd=self._repo.workdir,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if result.returncode != 0:
+                raise RemoteError(
+                    f"Failed to delete remote branch: {result.stderr.strip()}"
+                )
+            logger.info("Deleted remote branch {}/{}", remote_name, branch_name)
+        except subprocess.TimeoutExpired:
+            raise RemoteError("Delete remote branch timed out")
+
+    def prune_remote(self, remote_name: str) -> None:
+        """Prune stale remote-tracking branches."""
+        import subprocess
+        try:
+            result = subprocess.run(
+                ["git", "remote", "prune", remote_name],
+                cwd=self._repo.workdir,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            if result.returncode != 0:
+                raise RemoteError(
+                    f"Failed to prune remote: {result.stderr.strip()}"
+                )
+            logger.info("Pruned remote: {}", remote_name)
+        except subprocess.TimeoutExpired:
+            raise RemoteError("Prune remote timed out")
+
     def _make_callbacks(
         self,
         progress_cb: Optional[Callable] = None,

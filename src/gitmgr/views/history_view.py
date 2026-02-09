@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -43,6 +44,10 @@ class HistoryView(QWidget):
     file_history_requested = Signal(str)  # file path (from commit detail)
     checkout_file_requested = Signal(str)  # commit OID
     export_zip_requested = Signal(str)  # commit OID
+    revert_requested = Signal(str)  # commit OID
+    reset_requested = Signal(str, str)  # commit OID, mode (soft/mixed/hard)
+    compare_commits_requested = Signal(str, str)  # oid_a, oid_b
+    pickaxe_requested = Signal(str)  # search text
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,6 +75,12 @@ class HistoryView(QWidget):
         self._filter_count = QLabel("")
         self._filter_count.setStyleSheet("color: #6a737d; font-size: 11px;")
         filter_layout.addWidget(self._filter_count)
+        self._pickaxe_btn = QPushButton("Pickaxe")
+        self._pickaxe_btn.setFixedHeight(22)
+        self._pickaxe_btn.setStyleSheet("font-size: 11px; padding: 0 6px;")
+        self._pickaxe_btn.setToolTip("Search for commits that added/removed text")
+        self._pickaxe_btn.clicked.connect(self._on_pickaxe)
+        filter_layout.addWidget(self._pickaxe_btn)
         close_btn = QPushButton("X")
         close_btn.setFixedWidth(24)
         close_btn.setFixedHeight(22)
@@ -91,7 +102,7 @@ class HistoryView(QWidget):
             QAbstractItemView.SelectionBehavior.SelectRows
         )
         self._table.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
+            QAbstractItemView.SelectionMode.ExtendedSelection
         )
         self._table.setAlternatingRowColors(True)
         self._table.verticalHeader().setVisible(False)
@@ -176,9 +187,11 @@ class HistoryView(QWidget):
 
     @Slot()
     def _on_row_clicked(self, index):
-        commit = self._model.commit_at(index.row())
-        if commit:
-            self.commit_selected.emit(commit)
+        selected = self._table.selectionModel().selectedRows()
+        if len(selected) == 1:
+            commit = self._model.commit_at(index.row())
+            if commit:
+                self.commit_selected.emit(commit)
 
     @Slot()
     def _on_context_menu(self, pos):
@@ -189,12 +202,44 @@ class HistoryView(QWidget):
         if not commit:
             return
 
+        selected_rows = self._table.selectionModel().selectedRows()
         menu = QMenu(self)
+
+        # Compare two commits (when exactly 2 selected)
+        if len(selected_rows) == 2:
+            commits = []
+            for sel in selected_rows:
+                c = self._model.commit_at(sel.row())
+                if c:
+                    commits.append(c)
+            if len(commits) == 2:
+                compare_action = menu.addAction("Compare Selected Commits")
+                compare_action.triggered.connect(
+                    lambda: self.compare_commits_requested.emit(
+                        commits[0].oid, commits[1].oid
+                    )
+                )
+                menu.addSeparator()
 
         cherry_action = menu.addAction(f"Cherry-pick '{commit.short_oid}'")
         cherry_action.triggered.connect(
             lambda: self.cherry_pick_requested.emit(commit.oid)
         )
+
+        revert_action = menu.addAction(f"Revert '{commit.short_oid}'")
+        revert_action.triggered.connect(
+            lambda: self.revert_requested.emit(commit.oid)
+        )
+
+        menu.addSeparator()
+
+        # Reset submenu
+        reset_menu = menu.addMenu("Reset to This Commit")
+        for mode in ("soft", "mixed", "hard"):
+            action = reset_menu.addAction(mode.capitalize())
+            action.triggered.connect(
+                lambda checked=False, m=mode: self.reset_requested.emit(commit.oid, m)
+            )
 
         menu.addSeparator()
 
@@ -271,3 +316,11 @@ class HistoryView(QWidget):
         self._header_label.setText(
             f"Commit History ({len(filtered)} of {len(self._all_commits)})"
         )
+
+    def _on_pickaxe(self):
+        """Show pickaxe search dialog."""
+        text, ok = QInputDialog.getText(
+            self, "Pickaxe Search", "Text added or removed:"
+        )
+        if ok and text.strip():
+            self.pickaxe_requested.emit(text.strip())

@@ -37,34 +37,56 @@ class DiffEngine:
     def __init__(self, repo: pygit2.Repository):
         self._repo = repo
 
-    def diff_workdir(self) -> list[DiffFileInfo]:
+    def diff_workdir(
+        self,
+        ignore_whitespace: bool = False,
+        context_lines: int = 3,
+    ) -> list[DiffFileInfo]:
         """Diff between the index and the working directory (unstaged changes).
 
         Equivalent to `git diff` (no flags).
         """
         self._repo.index.read()
+        flags = (
+            pygit2.GIT_DIFF_INCLUDE_UNTRACKED
+            | pygit2.GIT_DIFF_RECURSE_UNTRACKED_DIRS
+        )
+        if ignore_whitespace:
+            flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
         diff = self._repo.index.diff_to_workdir(
-            flags=(
-                pygit2.GIT_DIFF_INCLUDE_UNTRACKED
-                | pygit2.GIT_DIFF_RECURSE_UNTRACKED_DIRS
-            ),
+            flags=flags,
+            context_lines=context_lines,
         )
         return self._diff_to_file_infos(diff)
 
-    def diff_staged(self) -> list[DiffFileInfo]:
+    def diff_staged(
+        self,
+        ignore_whitespace: bool = False,
+        context_lines: int = 3,
+    ) -> list[DiffFileInfo]:
         """Diff between HEAD and the index (staged changes).
 
         Equivalent to `git diff --cached`.
         """
+        flags = 0
+        if ignore_whitespace:
+            flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
         if self._repo.head_is_unborn:
-            # Everything in the index is "new"
-            diff = self._repo.index.diff_to_tree()
+            diff = self._repo.index.diff_to_tree(
+                flags=flags, context_lines=context_lines,
+            )
         else:
             head_tree = self._repo.head.peel(pygit2.Tree)
-            diff = self._repo.index.diff_to_tree(head_tree)
+            diff = self._repo.index.diff_to_tree(
+                head_tree, flags=flags, context_lines=context_lines,
+            )
         return self._diff_to_file_infos(diff)
 
-    def diff_commit(self, oid_str: str) -> list[DiffFileInfo]:
+    def diff_commit(
+        self,
+        oid_str: str,
+        context_lines: int = 3,
+    ) -> list[DiffFileInfo]:
         """Diff a commit against its first parent.
 
         For the initial commit, diffs against an empty tree.
@@ -81,7 +103,7 @@ class DiffEngine:
             parent_tree = self._repo.TreeBuilder().write()
             parent_tree = self._repo.get(parent_tree)
 
-        diff = parent_tree.diff_to_tree(commit.tree)
+        diff = parent_tree.diff_to_tree(commit.tree, context_lines=context_lines)
         return self._diff_to_file_infos(diff)
 
     def diff_between_commits(

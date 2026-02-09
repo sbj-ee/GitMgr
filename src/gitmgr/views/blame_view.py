@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -21,6 +21,8 @@ from gitmgr.utils.theme import get_theme_colors
 
 class BlameView(QWidget):
     """Displays blame annotations alongside source code."""
+
+    commit_reveal_requested = Signal(str)  # full commit OID
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -55,7 +57,17 @@ class BlameView(QWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
 
+        self._table.cellDoubleClicked.connect(self._on_cell_double_clicked)
         layout.addWidget(self._table)
+
+    def _on_cell_double_clicked(self, row: int, col: int):
+        """Navigate to commit when SHA column is double-clicked."""
+        if col == 0:  # SHA column
+            item = self._table.item(row, 0)
+            if item:
+                full_oid = item.data(Qt.ItemDataRole.UserRole)
+                if full_oid:
+                    self.commit_reveal_requested.emit(full_oid)
 
     def display_blame(self, path: str, blame_lines: list[BlameLineInfo]):
         """Display blame results."""
@@ -85,6 +97,7 @@ class BlameView(QWidget):
 
             sha_item = QTableWidgetItem(short_oid)
             sha_item.setBackground(bg)
+            sha_item.setData(Qt.ItemDataRole.UserRole, line.commit_oid)
             self._table.setItem(i, 0, sha_item)
 
             author_item = QTableWidgetItem(line.author_name)

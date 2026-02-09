@@ -91,6 +91,11 @@ class Sidebar(QWidget):
     branch_rename_requested = Signal(str)  # branch name
     branch_merge_drag_requested = Signal(str, str)  # source, target
     branch_set_upstream_requested = Signal(str)  # branch name
+    remote_add_requested = Signal(str, str)  # name, url
+    remote_edit_requested = Signal(str, str)  # name, new_url
+    remote_remove_requested = Signal(str)  # name
+    remote_branch_delete_requested = Signal(str, str)  # remote_name, branch_name
+    remote_prune_requested = Signal(str)  # remote_name
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -343,6 +348,14 @@ class Sidebar(QWidget):
         if not item:
             return
 
+        # REMOTES section header — offer "Add Remote..."
+        if item is self._remotes_item:
+            menu = QMenu(self)
+            add_action = menu.addAction("Add Remote...")
+            add_action.triggered.connect(self._on_add_remote)
+            menu.exec(self._tree.mapToGlobal(pos))
+            return
+
         # BRANCHES section header — offer "New Branch..." and stale cleanup
         if item is self._branches_item or item is self._local_item:
             menu = QMenu(self)
@@ -439,6 +452,33 @@ class Sidebar(QWidget):
                 lambda: self.stash_drop_requested.emit(stash_index)
             )
 
+        elif data.startswith("remote_branch:"):
+            full_name = data[len("remote_branch:"):]
+            # Parse "origin/branch_name" -> remote_name, branch_name
+            parts = full_name.split("/", 1)
+            if len(parts) == 2:
+                remote_name, branch_name = parts
+                delete_rb_action = menu.addAction(f"Delete '{branch_name}' from '{remote_name}'")
+                delete_rb_action.triggered.connect(
+                    lambda: self.remote_branch_delete_requested.emit(remote_name, branch_name)
+                )
+
+        elif data.startswith("remote:"):
+            remote_name = data[len("remote:"):]
+            edit_action = menu.addAction("Edit URL...")
+            edit_action.triggered.connect(
+                lambda: self._on_edit_remote(remote_name)
+            )
+            prune_action = menu.addAction("Prune Stale Branches")
+            prune_action.triggered.connect(
+                lambda: self.remote_prune_requested.emit(remote_name)
+            )
+            menu.addSeparator()
+            remove_action = menu.addAction(f"Remove '{remote_name}'")
+            remove_action.triggered.connect(
+                lambda: self.remote_remove_requested.emit(remote_name)
+            )
+
         elif data.startswith("submodule:"):
             sub_name = data[len("submodule:"):]
             update_action = menu.addAction(f"Update '{sub_name}'")
@@ -457,6 +497,20 @@ class Sidebar(QWidget):
             self._branch_filter.setFocus()
         else:
             self._branch_filter.clear()
+
+    def _on_add_remote(self):
+        """Show add remote dialog."""
+        from gitmgr.views.remote_dialog import RemoteDialog
+        dialog = RemoteDialog(self, mode="add")
+        if dialog.exec():
+            self.remote_add_requested.emit(dialog.remote_name(), dialog.remote_url())
+
+    def _on_edit_remote(self, name: str):
+        """Show edit remote dialog."""
+        from gitmgr.views.remote_dialog import RemoteDialog
+        dialog = RemoteDialog(self, mode="edit", name=name)
+        if dialog.exec():
+            self.remote_edit_requested.emit(name, dialog.remote_url())
 
     @Slot(str)
     def _on_branch_filter_changed(self, text: str):

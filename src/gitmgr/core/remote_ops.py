@@ -15,6 +15,54 @@ from gitmgr.core.credentials import make_credentials_callback
 from gitmgr.core.exceptions import RemoteError
 
 
+def clone_repository(
+    url: str,
+    path: str,
+    progress_cb: Optional[Callable[[int, int, int], None]] = None,
+    message_cb: Optional[Callable[[str], None]] = None,
+    username: Optional[str] = None,
+    password: Optional[str] = None,
+    preferred_ssh_key: Optional[str] = None,
+) -> str:
+    """Clone a remote repository.
+
+    Args:
+        url: Remote URL (HTTPS or SSH).
+        path: Local directory to clone into.
+        progress_cb: Callback(received_objects, total_objects, received_bytes).
+        message_cb: Callback for status messages.
+
+    Returns:
+        Path to the cloned repository root.
+
+    Raises:
+        RemoteError: If clone fails.
+    """
+    cred_cb = make_credentials_callback(
+        username=username, password=password,
+        preferred_ssh_key=preferred_ssh_key,
+    )
+    callbacks = pygit2.RemoteCallbacks(credentials=cred_cb)
+
+    if progress_cb:
+        def transfer_progress(stats):
+            progress_cb(
+                stats.received_objects, stats.total_objects, stats.received_bytes,
+            )
+        callbacks.transfer_progress = transfer_progress
+
+    try:
+        if message_cb:
+            message_cb(f"Cloning {url}...")
+        repo = pygit2.clone_repository(url, path, callbacks=callbacks)
+        if message_cb:
+            message_cb("Clone complete")
+        logger.info("Cloned {} to {}", url, path)
+        return repo.workdir or path
+    except pygit2.GitError as exc:
+        raise RemoteError(f"Clone failed: {exc}") from exc
+
+
 class RemoteEngine:
     """Handles fetch, push, and pull operations."""
 
@@ -350,6 +398,99 @@ class RemoteEngine:
             replayed, remote_name, branch_name,
         )
         return {**fetch_result, "merge": "rebased", "replayed": replayed}
+
+    def push_with_lease(
+        self,
+        remote_name: str = "origin",
+        refspec: Optional[str] = None,
+        progress_cb: Optional[Callable[[int, int, int], None]] = None,
+        message_cb: Optional[Callable[[str], None]] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+        preferred_ssh_key: Optional[str] = None,
+    ) -> dict:
+        """Force push with lease: reject if remote has changed since last fetch.
+
+        Records the tracking ref OID before fetching, fetches to update,
+        compares OIDs, and only force-pushes if the remote hasn't changed
+        unexpectedly.
+
+        Returns:
+            Dict with push results.
+
+        Raises:
+            RemoteError: If remote changed or push fails.
+        """
+        try:
+            remote = self._repo.remotes[remote_name]
+        except KeyError:
+            raise RemoteError(f"Remote not found: {remote_name}")
+
+        if self._repo.head_is_unborn:
+            raise RemoteError("Cannot push: HEAD is unborn")
+
+        branch = self._repo.head.shorthand
+        tracking_ref = f"refs/remotes/{remote_name}/{branch}"
+
+        # Record pre-fetch OID of the tracking ref
+        pre_fetch_oid = None
+        try:
+            pre_fetch_oid = self._repo.references[tracking_ref].target
+        except KeyError:
+            pass  # No tracking ref yet — first push
+
+        # Fetch to get latest remote state
+        self.fetch(
+            remote_name, progress_cb=None, message_cb=None,
+            username=username, password=password,
+            preferred_ssh_key=preferred_ssh_key,
+        )
+
+        # Compare: if tracking ref changed during fetch, someone else pushed
+        if pre_fetch_oid is not None:
+            try:
+                post_fetch_oid = self._repo.references[tracking_ref].target
+            except KeyError:
+                post_fetch_oid = None
+
+            if post_fetch_oid != pre_fetch_oid:
+                raise RemoteError(
+                    f"Remote ref {tracking_ref} changed "
+                    f"(was {str(pre_fetch_oid)[:8]}, "
+                    f"now {str(post_fetch_oid)[:8]}). "
+                    "Pull and retry."
+                )
+
+        # Safe to force-push
+        if refspec is None:
+            refspec = f"+refs/heads/{branch}:refs/heads/{branch}"
+
+        callbacks = self._make_callbacks(
+            progress_cb, message_cb, username, password, preferred_ssh_key,
+        )
+
+        try:
+            if message_cb:
+                message_cb(f"Force pushing to {remote_name} (with lease)...")
+
+            remote.push([refspec], callbacks=callbacks)
+
+            result = {
+                "remote": remote_name,
+                "refspec": refspec,
+                "force_with_lease": True,
+            }
+
+            if message_cb:
+                message_cb(f"Force pushed to {remote_name}")
+
+            logger.info("Force push (with lease) to {}: {}", remote_name, refspec)
+            return result
+
+        except pygit2.GitError as exc:
+            raise RemoteError(
+                f"Force push to {remote_name} failed: {exc}"
+            ) from exc
 
     def _make_callbacks(
         self,

@@ -242,3 +242,51 @@ class SSHKeyInfo:
     fingerprint: str  # "SHA256:..." or empty
     comment: str  # from .pub file or empty
     has_public_key: bool
+
+
+@dataclass(frozen=True)
+class CommitTemplate:
+    """A reusable commit message template."""
+
+    name: str
+    content: str
+
+
+@dataclass(frozen=True)
+class UserProfile:
+    """A user identity profile for commits."""
+
+    name: str  # profile identifier
+    display_name: str  # git user.name
+    email: str  # git user.email
+    is_default: bool = False
+
+
+@dataclass(frozen=True)
+class TreeEntry:
+    """An entry in a commit's file tree."""
+
+    name: str
+    path: str
+    oid: str
+    is_tree: bool
+    size: int = 0
+
+
+@dataclass(frozen=True)
+class LFSFileInfo:
+    """Information about an LFS-tracked file."""
+
+    path: str
+    oid: str
+    size: int
+
+
+@dataclass(frozen=True)
+class StaleBranchInfo:
+    """A branch flagged as stale or already merged."""
+
+    branch: BranchInfo
+    last_commit_date: datetime.datetime
+    is_merged: bool
+    days_stale: int

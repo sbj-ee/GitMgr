@@ -33,6 +33,7 @@ class ConflictView(QWidget):
     conflict_resolved = Signal(str, bytes)
     merge_aborted = Signal()
     merge_completed = Signal()
+    external_merge_requested = Signal(str)  # file path
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -89,6 +90,11 @@ class ConflictView(QWidget):
         self._strategy_combo.currentIndexChanged.connect(self._on_strategy_changed)
         strategy_row.addWidget(self._strategy_combo)
         strategy_row.addStretch()
+
+        self._external_merge_btn = QPushButton("Open in Merge Tool")
+        self._external_merge_btn.setEnabled(False)
+        self._external_merge_btn.clicked.connect(self._on_external_merge)
+        strategy_row.addWidget(self._external_merge_btn)
 
         self._resolve_btn = QPushButton("Mark Resolved")
         self._resolve_btn.setEnabled(False)
@@ -211,6 +217,7 @@ class ConflictView(QWidget):
         self._result_editor.setPlainText(ours_text)
         self._strategy_combo.setCurrentIndex(0)
         self._resolve_btn.setEnabled(True)
+        self._external_merge_btn.setEnabled(True)
 
     @Slot(int)
     def _on_strategy_changed(self, index: int):
@@ -226,6 +233,12 @@ class ConflictView(QWidget):
         content = self._result_editor.toPlainText().encode("utf-8")
         self.conflict_resolved.emit(self._current_path, content)
 
+    @Slot()
+    def _on_external_merge(self):
+        """Emit signal to open the current conflict in an external merge tool."""
+        if self._current_path:
+            self.external_merge_requested.emit(self._current_path)
+
     def clear(self):
         """Clear the view."""
         self._conflicts = []
@@ -237,3 +250,4 @@ class ConflictView(QWidget):
         self._header_label.setText("Merge Conflicts")
         self._commit_btn.setEnabled(False)
         self._resolve_btn.setEnabled(False)
+        self._external_merge_btn.setEnabled(False)

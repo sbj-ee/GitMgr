@@ -18,6 +18,7 @@ class PushWorker(BaseWorker):
         repo_path: str,
         remote_name: str = "origin",
         force: bool = False,
+        force_with_lease: bool = False,
         username: str | None = None,
         password: str | None = None,
         preferred_ssh_key: str | None = None,
@@ -26,6 +27,7 @@ class PushWorker(BaseWorker):
         self._repo_path = repo_path
         self._remote_name = remote_name
         self._force = force
+        self._force_with_lease = force_with_lease
         self._username = username
         self._password = password
         self._preferred_ssh_key = preferred_ssh_key
@@ -33,6 +35,17 @@ class PushWorker(BaseWorker):
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
         engine = RemoteEngine(repo)
+
+        if self._force_with_lease:
+            return engine.push_with_lease(
+                remote_name=self._remote_name,
+                progress_cb=self._on_progress,
+                message_cb=self._on_message,
+                username=self._username,
+                password=self._password,
+                preferred_ssh_key=self._preferred_ssh_key,
+            )
+
         return engine.push(
             remote_name=self._remote_name,
             force=self._force,

@@ -35,6 +35,8 @@ class HistoryView(QWidget):
 
     commit_selected = Signal(object)  # CommitInfo
     cherry_pick_requested = Signal(str)  # commit OID
+    export_patch_requested = Signal(str)  # commit OID
+    browse_commit_requested = Signal(str)  # commit OID
     file_history_requested = Signal(str)  # file path (from commit detail)
 
     def __init__(self, parent=None):
@@ -146,6 +148,18 @@ class HistoryView(QWidget):
         cherry_action = menu.addAction(f"Cherry-pick '{commit.short_oid}'")
         cherry_action.triggered.connect(
             lambda: self.cherry_pick_requested.emit(commit.oid)
+        )
+
+        menu.addSeparator()
+
+        patch_action = menu.addAction("Export as Patch...")
+        patch_action.triggered.connect(
+            lambda: self.export_patch_requested.emit(commit.oid)
+        )
+
+        browse_action = menu.addAction("Browse Files at This Commit")
+        browse_action.triggered.connect(
+            lambda: self.browse_commit_requested.emit(commit.oid)
         )
 
         menu.exec(self._table.mapToGlobal(pos))

@@ -27,6 +27,7 @@ from gitmgr.core.datatypes import (
     RepositoryState,
     StashEntry,
     TagInfo,
+    TreeEntry,
 )
 from gitmgr.core.exceptions import (
     RepositoryError,
@@ -446,6 +447,94 @@ class GitRepository:
             committer_date=_sig_to_dt(commit.committer),
             parent_oids=[str(p) for p in commit.parent_ids],
         )
+
+    # ── Revision browser ────────────────────────────────────────────
+
+    def list_tree(self, oid_str: str, path: str = "") -> list[TreeEntry]:
+        """List files and directories at a given commit.
+
+        Args:
+            oid_str: Commit OID to browse.
+            path: Subdirectory path within the tree. Empty for root.
+
+        Returns:
+            List of TreeEntry sorted directories-first then alphabetically.
+        """
+        oid = pygit2.Oid(hex=oid_str)
+        commit = self._repo.get(oid)
+        if commit is None or not isinstance(commit, pygit2.Commit):
+            raise RepositoryError(f"Commit not found: {oid_str}")
+
+        tree = commit.tree
+
+        # Navigate to subdirectory if path specified
+        if path:
+            for component in path.strip("/").split("/"):
+                if component not in tree:
+                    raise RepositoryError(f"Path not found: {path}")
+                entry = tree[component]
+                obj = self._repo.get(entry.id)
+                if not isinstance(obj, pygit2.Tree):
+                    raise RepositoryError(f"Not a directory: {path}")
+                tree = obj
+
+        entries = []
+        for entry in tree:
+            obj = self._repo.get(entry.id)
+            is_tree = isinstance(obj, pygit2.Tree)
+            size = 0
+            if isinstance(obj, pygit2.Blob):
+                size = obj.size
+
+            entry_path = f"{path}/{entry.name}".lstrip("/") if path else entry.name
+            entries.append(TreeEntry(
+                name=entry.name,
+                path=entry_path,
+                oid=str(entry.id),
+                is_tree=is_tree,
+                size=size,
+            ))
+
+        # Sort: directories first, then alphabetical
+        entries.sort(key=lambda e: (0 if e.is_tree else 1, e.name.lower()))
+        return entries
+
+    def get_blob_content(self, blob_oid_str: str) -> bytes:
+        """Read blob content by OID.
+
+        Returns:
+            Raw bytes of the blob.
+        """
+        oid = pygit2.Oid(hex=blob_oid_str)
+        obj = self._repo.get(oid)
+        if obj is None or not isinstance(obj, pygit2.Blob):
+            raise RepositoryError(f"Blob not found: {blob_oid_str}")
+        return obj.data
+
+    # ── User config ──────────────────────────────────────────────────
+
+    def get_user_config(self) -> tuple[str, str]:
+        """Get (user.name, user.email) from repository config."""
+        config = self._repo.config
+        name = ""
+        email = ""
+        try:
+            name = config["user.name"]
+        except KeyError:
+            pass
+        try:
+            email = config["user.email"]
+        except KeyError:
+            pass
+        return (name, email)
+
+    def set_user_config(self, name: str, email: str) -> None:
+        """Set user.name and user.email in the repo's local config."""
+        with self._lock:
+            config = self._repo.config
+            config["user.name"] = name
+            config["user.email"] = email
+            logger.debug("Set user config: {} <{}>", name, email)
 
     # ── Helpers ──────────────────────────────────────────────────────
 

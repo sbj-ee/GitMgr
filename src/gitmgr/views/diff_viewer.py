@@ -575,6 +575,7 @@ class DiffViewer(QWidget):
     discard_selected_hunks_requested = Signal(object)
     unstage_lines_requested = Signal(int, object)
     discard_lines_requested = Signal(int, object)
+    external_diff_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -601,6 +602,13 @@ class DiffViewer(QWidget):
         self._path_label.setStyleSheet("font-weight: bold; padding: 4px;")
         header.addWidget(self._path_label)
         header.addStretch()
+
+        self._external_btn = QPushButton("External Diff")
+        self._external_btn.setFixedHeight(22)
+        self._external_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._external_btn.clicked.connect(self.external_diff_requested)
+        self._external_btn.setToolTip("Open in external diff tool")
+        header.addWidget(self._external_btn)
 
         self._mode_btn = QPushButton("Split")
         self._mode_btn.setFixedHeight(22)

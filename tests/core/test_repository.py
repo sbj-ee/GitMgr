@@ -11,7 +11,7 @@ from gitmgr.core.datatypes import (
     RefType,
     RepositoryState,
 )
-from gitmgr.core.exceptions import RepositoryNotFoundError
+from gitmgr.core.exceptions import RepositoryError, RepositoryNotFoundError
 from gitmgr.core.repository import GitRepository, discover_repository
 
 
@@ -300,3 +300,113 @@ class TestDiscoverRepository:
     def test_discover_nonexistent_raises(self, tmp_path):
         with pytest.raises(RepositoryNotFoundError):
             discover_repository(str(tmp_path))
+
+
+class TestListTree:
+    """Tests for commit tree browsing."""
+
+    def test_list_tree_root(self, temp_repo_with_files):
+        """List tree at root of a commit with files."""
+        repo = GitRepository(temp_repo_with_files)
+        oid = repo.head_oid
+        entries = repo.list_tree(oid)
+
+        assert isinstance(entries, list)
+        assert len(entries) >= 1
+
+        # hello.txt was committed by the fixture
+        names = {e.name for e in entries}
+        assert "hello.txt" in names
+
+        # Verify TreeEntry fields
+        hello_entry = [e for e in entries if e.name == "hello.txt"][0]
+        assert hello_entry.path == "hello.txt"
+        assert hello_entry.is_tree is False
+        assert hello_entry.size > 0
+        assert len(hello_entry.oid) == 40
+
+    def test_list_tree_subdir(self, temp_repo):
+        """Create files in a subdirectory, list tree at that path."""
+        pygit2_repo = pygit2.Repository(temp_repo)
+        workdir = pygit2_repo.workdir
+
+        # Create a subdirectory with a file
+        subdir = Path(workdir) / "src"
+        subdir.mkdir()
+        (subdir / "main.py").write_text("print('hello')\n")
+        pygit2_repo.index.add("src/main.py")
+        pygit2_repo.index.write()
+
+        sig = pygit2.Signature("Test User", "test@example.com")
+        tree = pygit2_repo.index.write_tree()
+        parent = pygit2_repo.head.target
+        pygit2_repo.create_commit(
+            "refs/heads/main", sig, sig, "Add src/main.py", tree, [parent]
+        )
+
+        repo = GitRepository(temp_repo)
+        oid = repo.head_oid
+
+        # List root - should have "src" directory
+        root_entries = repo.list_tree(oid)
+        src_entries = [e for e in root_entries if e.name == "src"]
+        assert len(src_entries) == 1
+        assert src_entries[0].is_tree is True
+
+        # List subdirectory
+        sub_entries = repo.list_tree(oid, path="src")
+        assert len(sub_entries) == 1
+        assert sub_entries[0].name == "main.py"
+        assert sub_entries[0].path == "src/main.py"
+        assert sub_entries[0].is_tree is False
+
+    def test_list_tree_invalid_oid(self, temp_repo):
+        """Test with bad OID raises appropriate error."""
+        repo = GitRepository(temp_repo)
+        fake_oid = "0" * 40
+        with pytest.raises(RepositoryError):
+            repo.list_tree(fake_oid)
+
+
+class TestGetBlobContent:
+    """Tests for blob content retrieval."""
+
+    def test_get_blob_content(self, temp_repo_with_files):
+        """Get a blob's content by OID and verify bytes match."""
+        repo = GitRepository(temp_repo_with_files)
+        oid = repo.head_oid
+
+        # Get the tree entries to find a blob OID
+        entries = repo.list_tree(oid)
+        hello_entry = [e for e in entries if e.name == "hello.txt"][0]
+
+        content = repo.get_blob_content(hello_entry.oid)
+        assert isinstance(content, bytes)
+        assert b"Hello, World!" in content
+
+    def test_get_blob_content_invalid(self, temp_repo):
+        """Test with bad OID raises RepositoryError."""
+        repo = GitRepository(temp_repo)
+        fake_oid = "0" * 40
+        with pytest.raises(RepositoryError):
+            repo.get_blob_content(fake_oid)
+
+
+class TestUserConfig:
+    """Tests for user config get/set."""
+
+    def test_get_user_config(self, temp_repo):
+        """get_user_config returns (name, email) strings."""
+        repo = GitRepository(temp_repo)
+        name, email = repo.get_user_config()
+        assert isinstance(name, str)
+        assert isinstance(email, str)
+
+    def test_set_user_config(self, temp_repo):
+        """set_user_config writes values that get_user_config can read back."""
+        repo = GitRepository(temp_repo)
+        repo.set_user_config("New User", "new@example.com")
+
+        name, email = repo.get_user_config()
+        assert name == "New User"
+        assert email == "new@example.com"

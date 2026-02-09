@@ -1,5 +1,7 @@
 """Tests for BranchEngine."""
 
+import datetime
+
 import pygit2
 import pytest
 
@@ -132,3 +134,62 @@ class TestDeleteBranch:
 
         with pytest.raises(BranchError, match="current branch"):
             engine.delete_branch("main")
+
+
+class TestBranchLastCommitDate:
+    def test_get_branch_last_commit_date(self, temp_repo_with_branches):
+        """The last commit date on a branch is a datetime."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        dt = engine.get_branch_last_commit_date("feature")
+        assert isinstance(dt, datetime.datetime)
+        assert dt.tzinfo is not None  # should be timezone-aware
+
+
+class TestIsBranchMerged:
+    def test_is_branch_merged_true(self, temp_repo_with_branches):
+        """Branch at same commit as main is considered merged."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        # feature was created at the same commit as main
+        assert engine.is_branch_merged("feature", "main") is True
+
+    def test_is_branch_merged_false(self, temp_repo_with_branches):
+        """Branch with an extra commit is not merged into main."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        # Checkout feature and add a commit
+        engine.checkout_branch("feature")
+        from pathlib import Path
+        feature_file = Path(repo.workdir) / "feature.txt"
+        feature_file.write_text("feature work\n")
+        repo.index.add("feature.txt")
+        repo.index.write()
+        sig = pygit2.Signature("Test User", "test@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/feature", sig, sig, "Feature commit", tree, [parent]
+        )
+
+        assert engine.is_branch_merged("feature", "main") is False
+
+
+class TestListStaleBranches:
+    def test_list_stale_branches(self, temp_repo_with_branches):
+        """With days=0 every non-HEAD branch should be stale."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        stale = engine.list_stale_branches(days=0)
+        # HEAD is main, so "feature" should appear as stale
+        names = [s.branch.name for s in stale]
+        assert "feature" in names
+
+        # Verify StaleBranchInfo fields
+        feature_stale = [s for s in stale if s.branch.name == "feature"][0]
+        assert isinstance(feature_stale.last_commit_date, datetime.datetime)
+        assert feature_stale.days_stale >= 0

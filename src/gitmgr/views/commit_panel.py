@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+
 from PySide6.QtCore import QEvent, QSettings, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -13,6 +15,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from gitmgr.utils.settings import SettingsManager
 
 MAX_MESSAGE_HISTORY = 20
 
@@ -28,8 +32,11 @@ class CommitPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._branch_name = ""
+        self._author_name = ""
         self._setup_ui()
         self._load_message_history()
+        self._load_templates()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -38,6 +45,14 @@ class CommitPanel(QWidget):
         label = QLabel("Commit Message")
         label.setStyleSheet("font-weight: bold;")
         layout.addWidget(label)
+
+        # Template dropdown
+        self._template_combo = QComboBox()
+        self._template_combo.setPlaceholderText("Use template...")
+        self._template_combo.setMaxVisibleItems(10)
+        self._template_combo.activated.connect(self._on_template_selected)
+        self._template_combo.hide()
+        layout.addWidget(self._template_combo)
 
         # Recent message history dropdown
         self._history_combo = QComboBox()
@@ -156,3 +171,45 @@ class CommitPanel(QWidget):
     def set_message_draft(self, text: str):
         """Set the message editor text (for restoring tab state)."""
         self._message_edit.setPlainText(text)
+
+    def set_branch_name(self, name: str):
+        """Set the current branch name for template variable expansion."""
+        self._branch_name = name
+
+    def set_author_name(self, name: str):
+        """Set the author name for template variable expansion."""
+        self._author_name = name
+
+    def _load_templates(self):
+        """Load commit templates from settings."""
+        settings = SettingsManager()
+        templates = settings.commit_templates
+        self._template_combo.clear()
+        for tmpl in templates:
+            self._template_combo.addItem(tmpl.get("name", ""), userData=tmpl)
+        self._template_combo.setCurrentIndex(-1)
+        self._template_combo.setVisible(self._template_combo.count() > 0)
+
+    @Slot(int)
+    def _on_template_selected(self, index: int):
+        """Apply the selected template to the message editor."""
+        if index < 0:
+            return
+        tmpl = self._template_combo.itemData(index)
+        if tmpl:
+            content = self._expand_template(tmpl.get("content", ""))
+            self._message_edit.setPlainText(content)
+
+    def _expand_template(self, content: str) -> str:
+        """Expand template variables: {branch}, {date}, {author}."""
+        return content.replace(
+            "{branch}", self._branch_name
+        ).replace(
+            "{date}", datetime.date.today().isoformat()
+        ).replace(
+            "{author}", self._author_name
+        )
+
+    def refresh_templates(self):
+        """Reload templates from settings (called after preferences change)."""
+        self._load_templates()

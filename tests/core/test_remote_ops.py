@@ -6,7 +6,7 @@ import pygit2
 import pytest
 
 from gitmgr.core.exceptions import RemoteError
-from gitmgr.core.remote_ops import RemoteEngine
+from gitmgr.core.remote_ops import RemoteEngine, clone_repository
 
 
 @pytest.fixture
@@ -272,3 +272,113 @@ class TestPull:
 
         # HEAD should have changed (rebased commit has different OID)
         assert repo.head.target != head_before
+
+
+class TestCloneRepository:
+    def test_clone_repository(self, local_remote_pair, tmp_path):
+        """Clone from a local bare repo that has content."""
+        local_path, remote_path = local_remote_pair
+        local_repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(local_repo)
+
+        # Push so the bare remote has content
+        engine.push()
+
+        # Set the bare remote's HEAD to main
+        remote_repo = pygit2.Repository(remote_path)
+        remote_repo.set_head("refs/heads/main")
+
+        # Clone the bare repo to a new location
+        clone_dest = str(tmp_path / "cloned_repo")
+        result_path = clone_repository(remote_path, clone_dest)
+
+        assert Path(result_path).exists()
+        cloned_repo = pygit2.Repository(result_path)
+        assert not cloned_repo.is_empty
+        assert (Path(result_path) / "hello.txt").exists()
+
+    def test_clone_repository_bad_url(self, tmp_path):
+        """Clone with a bad URL raises RemoteError."""
+        bad_url = str(tmp_path / "nonexistent_repo.git")
+        clone_dest = str(tmp_path / "clone_dest")
+
+        with pytest.raises(RemoteError, match="Clone failed"):
+            clone_repository(bad_url, clone_dest)
+
+
+class TestPushWithLease:
+    def test_push_with_lease_no_remote_changes(self, local_remote_pair):
+        """push_with_lease succeeds when remote hasn't changed."""
+        local_path, remote_path = local_remote_pair
+        repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(repo)
+
+        # Initial push to establish tracking refs
+        engine.push()
+
+        # Fetch to create tracking ref
+        engine.fetch()
+
+        # Make a local commit
+        new_file = Path(repo.workdir) / "lease_test.txt"
+        new_file.write_text("push with lease test\n")
+        repo.index.add("lease_test.txt")
+        repo.index.write()
+        sig = pygit2.Signature("Test User", "test@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", sig, sig, "Lease test commit", tree, [parent]
+        )
+
+        # push_with_lease should succeed since remote hasn't changed
+        result = engine.push_with_lease()
+        assert result["remote"] == "origin"
+        assert result["force_with_lease"] is True
+
+    def test_push_with_lease_remote_changed(self, local_remote_pair):
+        """push_with_lease raises RemoteError when remote has diverged."""
+        local_path, remote_path = local_remote_pair
+        repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(repo)
+
+        # Push initial state to remote
+        engine.push()
+
+        # Set the bare remote's HEAD to main
+        remote_repo = pygit2.Repository(remote_path)
+        remote_repo.set_head("refs/heads/main")
+
+        # Fetch to create tracking ref
+        engine.fetch()
+
+        # Simulate someone else pushing to the remote via a clone
+        clone_path = str(Path(local_path).parent / "interloper")
+        clone_repo = pygit2.clone_repository(remote_path, clone_path)
+        interloper_file = Path(clone_repo.workdir) / "interloper.txt"
+        interloper_file.write_text("Someone else's commit\n")
+        clone_repo.index.add("interloper.txt")
+        clone_repo.index.write()
+        sig = pygit2.Signature("Interloper", "interloper@example.com")
+        tree = clone_repo.index.write_tree()
+        parent = clone_repo.head.target
+        clone_repo.create_commit(
+            "refs/heads/main", sig, sig, "Interloper commit", tree, [parent]
+        )
+        clone_repo.remotes["origin"].push(["refs/heads/main:refs/heads/main"])
+
+        # Make a local commit
+        local_file = Path(repo.workdir) / "local_lease.txt"
+        local_file.write_text("Local change\n")
+        repo.index.add("local_lease.txt")
+        repo.index.write()
+        local_sig = pygit2.Signature("Test User", "test@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", local_sig, local_sig, "Local commit", tree, [parent]
+        )
+
+        # push_with_lease should detect the remote change and raise
+        with pytest.raises(RemoteError, match="changed"):
+            engine.push_with_lease()

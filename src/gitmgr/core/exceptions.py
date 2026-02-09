@@ -66,3 +66,15 @@ class GitFlowError(GitMgrError):
 
 class PullRequestError(GitMgrError):
     """Raised when a pull request operation fails."""
+
+
+class PatchError(GitMgrError):
+    """Raised when a patch operation fails."""
+
+
+class LFSError(GitMgrError):
+    """Raised when a Git LFS operation fails."""
+
+
+class ExternalToolError(GitMgrError):
+    """Raised when an external diff/merge tool operation fails."""

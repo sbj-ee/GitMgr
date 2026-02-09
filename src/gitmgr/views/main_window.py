@@ -58,8 +58,10 @@ from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
 from gitmgr.views.statusbar_progress import StatusBarProgress
+from gitmgr.views.revision_browser import RevisionBrowserView
 from gitmgr.views.welcome_view import WelcomeView
 from gitmgr.views.working_copy_view import WorkingCopyView
+from gitmgr.workers.clone_worker import CloneWorker
 from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
@@ -143,6 +145,9 @@ class MainWindow(QMainWindow):
             self._on_branch_compare_with_current
         )
         self._sidebar.pull_requests_clicked.connect(self._on_show_pull_requests)
+        self._sidebar.delete_stale_branches_requested.connect(
+            self._on_delete_stale_branches
+        )
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
@@ -172,6 +177,10 @@ class MainWindow(QMainWindow):
         self._history_view = HistoryView()
         self._history_view.commit_selected.connect(self._on_commit_selected)
         self._history_view.cherry_pick_requested.connect(self._on_cherry_pick)
+        self._history_view.export_patch_requested.connect(self._on_export_patch)
+        self._history_view.browse_commit_requested.connect(
+            self._on_browse_commit_files
+        )
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -179,6 +188,9 @@ class MainWindow(QMainWindow):
         self._conflict_view.conflict_resolved.connect(self._on_conflict_resolved)
         self._conflict_view.merge_aborted.connect(self._on_merge_abort)
         self._conflict_view.merge_completed.connect(self._on_merge_complete)
+        self._conflict_view.external_merge_requested.connect(
+            self._on_external_merge
+        )
         self._center_stack.addWidget(self._conflict_view)
 
         # Reflog view (page 3)
@@ -196,6 +208,7 @@ class MainWindow(QMainWindow):
         self._welcome_view = WelcomeView()
         self._welcome_view.repo_selected.connect(self.open_repository)
         self._welcome_view.open_requested.connect(self._on_open_repository)
+        self._welcome_view.clone_requested.connect(self._on_clone_repository)
         self._center_stack.addWidget(self._welcome_view)
 
         # Branch comparison view (page 6)
@@ -214,6 +227,10 @@ class MainWindow(QMainWindow):
         self._pr_list_view.create_pr_requested.connect(self._on_create_pr)
         self._pr_list_view.refresh_requested.connect(self._on_refresh_prs)
         self._center_stack.addWidget(self._pr_list_view)
+
+        # Revision browser view (page 8)
+        self._revision_browser = RevisionBrowserView()
+        self._center_stack.addWidget(self._revision_browser)
 
         center_layout.addWidget(self._center_stack, stretch=3)
 
@@ -238,6 +255,7 @@ class MainWindow(QMainWindow):
         self._diff_viewer.stage_selected_hunks_requested.connect(self._on_stage_selected_hunks)
         self._diff_viewer.unstage_selected_hunks_requested.connect(self._on_unstage_selected_hunks)
         self._diff_viewer.discard_selected_hunks_requested.connect(self._on_discard_selected_hunks)
+        self._diff_viewer.external_diff_requested.connect(self._on_external_diff)
         self._right_stack.addWidget(self._diff_viewer)  # page 0
 
         self._commit_detail = CommitDetailView()
@@ -296,6 +314,15 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self._on_open_repository)
         file_menu.addAction(open_action)
 
+        clone_action = QAction("&Clone Repository...", self)
+        clone_action.setShortcut(QKeySequence("Ctrl+Shift+O"))
+        clone_action.triggered.connect(self._on_clone_repository)
+        file_menu.addAction(clone_action)
+
+        bookmark_action = QAction("&Bookmark Current Repository", self)
+        bookmark_action.triggered.connect(self._on_bookmark_current_repo)
+        file_menu.addAction(bookmark_action)
+
         self._recent_menu = file_menu.addMenu("Recent Repositories")
         self._update_recent_repos_menu()
 
@@ -329,6 +356,13 @@ class MainWindow(QMainWindow):
         self._undo_commit_action.setEnabled(False)
         self._undo_commit_action.triggered.connect(self._on_undo_last_commit)
         repo_menu.addAction(self._undo_commit_action)
+
+        self._apply_patch_action = QAction("&Apply Patch...", self)
+        self._apply_patch_action.setEnabled(False)
+        self._apply_patch_action.triggered.connect(self._on_apply_patch)
+        repo_menu.addAction(self._apply_patch_action)
+
+        repo_menu.addSeparator()
 
         self._compare_branches_action = QAction("Compare &Branches...", self)
         self._compare_branches_action.setEnabled(False)
@@ -497,10 +531,19 @@ class MainWindow(QMainWindow):
         self._pull_btn.setMenu(pull_menu)
         toolbar.addWidget(self._pull_btn)
 
-        self._push_action = QAction("Push", self)
-        self._push_action.setEnabled(False)
-        self._push_action.triggered.connect(self._on_push)
-        toolbar.addAction(self._push_action)
+        # Push button with force-with-lease dropdown
+        self._push_btn = QToolButton(self)
+        self._push_btn.setText("Push")
+        self._push_btn.setEnabled(False)
+        self._push_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._push_btn.clicked.connect(self._on_push)
+        push_menu = QMenu(self._push_btn)
+        push_normal_action = push_menu.addAction("Push")
+        push_normal_action.triggered.connect(self._on_push)
+        push_lease_action = push_menu.addAction("Force Push (with lease)")
+        push_lease_action.triggered.connect(self._on_force_push_with_lease)
+        self._push_btn.setMenu(push_menu)
+        toolbar.addWidget(self._push_btn)
 
         self._fetch_action = QAction("Fetch", self)
         self._fetch_action.setEnabled(False)
@@ -672,6 +715,19 @@ class MainWindow(QMainWindow):
                 "Create Pull Request", "Create a new pull request",
                 self._on_create_pr, "", category="Repository",
             ),
+            PaletteCommand(
+                "Clone Repository", "Clone a remote Git repository",
+                self._on_clone_repository, "Ctrl+Shift+O",
+                category="File", requires_repo=False,
+            ),
+            PaletteCommand(
+                "Apply Patch", "Apply a .patch file to working directory",
+                self._on_apply_patch, "", category="Repository",
+            ),
+            PaletteCommand(
+                "Bookmark Repository", "Bookmark the current repository",
+                self._on_bookmark_current_repo, "", category="File",
+            ),
         ])
 
         # Global shortcut
@@ -804,6 +860,16 @@ class MainWindow(QMainWindow):
         self._refresh_sidebar()
         self._update_sync_indicators()
         self._auto_fetch_timer.start()
+
+        # Set commit panel context
+        branch = self._repo.head_branch_name or ""
+        self._commit_panel.set_branch_name(branch)
+        try:
+            name, _ = self._repo.get_user_config()
+            self._commit_panel.set_author_name(name)
+        except Exception:
+            pass
+
         logger.info("Opened repository in tab {}: {}", new_index, path)
 
     # ── Tab management ────────────────────────────────────────────────
@@ -922,7 +988,7 @@ class MainWindow(QMainWindow):
         # Enable toolbar actions
         self._commit_action.setEnabled(True)
         self._pull_btn.setEnabled(True)
-        self._push_action.setEnabled(True)
+        self._push_btn.setEnabled(True)
         self._fetch_action.setEnabled(True)
         self._branch_action.setEnabled(True)
         self._stash_action.setEnabled(True)
@@ -930,6 +996,7 @@ class MainWindow(QMainWindow):
         self._search_action.setEnabled(True)
         self._undo_commit_action.setEnabled(True)
         self._compare_branches_action.setEnabled(True)
+        self._apply_patch_action.setEnabled(True)
         self._pull_requests_action.setEnabled(True)
         self._gitflow_menu.setEnabled(True)
         self._branch_menu.setEnabled(True)
@@ -1061,6 +1128,17 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.debug("Submodule listing: {}", exc)
 
+        stale = []
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            from gitmgr.utils.settings import SettingsManager
+            be = BranchEngine(self._repo.pygit2_repo)
+            days = SettingsManager().stale_branch_threshold_days
+            head = self._repo.head_branch_name
+            stale = be.list_stale_branches(days=days, merged_into=head)
+        except Exception as exc:
+            logger.debug("Stale branch detection: {}", exc)
+
         self._sidebar.refresh(
             branches=self._repo.list_branches(),
             tags=self._repo.list_tags(),
@@ -1068,6 +1146,7 @@ class MainWindow(QMainWindow):
             remotes=self._repo.list_remotes(),
             head_branch=self._repo.head_branch_name,
             submodules=submodules,
+            stale_branches=stale,
         )
 
     # ── Branch operations ────────────────────────────────────────────
@@ -2401,6 +2480,9 @@ class MainWindow(QMainWindow):
         # Auto-stash toggle sync
         self._auto_stash_action.setChecked(settings.auto_stash_enabled)
 
+        # Refresh commit templates
+        self._commit_panel.refresh_templates()
+
         # Theme menu sync
         self._sync_theme_menu()
 
@@ -2893,6 +2975,251 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Submodule update failed: {}", exc)
             QMessageBox.warning(self, "Submodule Update Failed", str(exc))
+
+    # ── Tower Polish 11 features ─────────────────────────────────────
+
+    @Slot()
+    def _on_clone_repository(self):
+        """Show clone dialog."""
+        from gitmgr.views.clone_dialog import CloneDialog
+
+        dialog = CloneDialog(parent=self)
+        dialog.clone_completed.connect(self.open_repository)
+        dialog.exec()
+
+    @Slot()
+    def _on_bookmark_current_repo(self):
+        """Bookmark the currently open repository."""
+        if not self._repo_path:
+            self.statusBar().showMessage("No repository open", 3000)
+            return
+        from gitmgr.utils.settings import SettingsManager
+        settings = SettingsManager()
+        bookmarks = settings.bookmarked_repos
+        if self._repo_path not in bookmarks:
+            bookmarks.append(self._repo_path)
+            settings.bookmarked_repos = bookmarks
+            self._welcome_view.refresh_recents()
+            self.statusBar().showMessage(
+                f"Bookmarked: {os.path.basename(self._repo_path)}", 3000
+            )
+        else:
+            self.statusBar().showMessage("Already bookmarked", 3000)
+
+    @Slot(str)
+    def _on_export_patch(self, oid: str):
+        """Export a commit as a patch file."""
+        if not self._repo:
+            return
+        try:
+            from gitmgr.core.patch_ops import PatchEngine
+            engine = PatchEngine(self._repo.pygit2_repo)
+            patch_text = engine.create_patch(oid)
+
+            default_name = f"{oid[:8]}.patch"
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Export Patch", default_name,
+                "Patch files (*.patch);;All files (*)",
+            )
+            if path:
+                with open(path, "w") as f:
+                    f.write(patch_text)
+                self.statusBar().showMessage(f"Patch exported to {path}", 5000)
+        except Exception as exc:
+            logger.error("Patch export failed: {}", exc)
+            QMessageBox.warning(self, "Export Failed", str(exc))
+
+    @Slot()
+    def _on_apply_patch(self):
+        """Apply a patch file to the working directory."""
+        if not self._repo:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Apply Patch", "",
+            "Patch files (*.patch *.diff);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r") as f:
+                patch_text = f.read()
+            from gitmgr.core.patch_ops import PatchEngine
+            engine = PatchEngine(self._repo.pygit2_repo)
+            engine.apply_patch(patch_text)
+            self._refresh_status()
+            self.statusBar().showMessage("Patch applied", 5000)
+        except Exception as exc:
+            logger.error("Patch apply failed: {}", exc)
+            QMessageBox.warning(self, "Apply Patch Failed", str(exc))
+
+    @Slot(str)
+    def _on_browse_commit_files(self, oid: str):
+        """Show the revision browser for a commit."""
+        if not self._repo:
+            return
+        self._revision_browser.set_commit(self._repo, oid)
+        self._center_stack.setCurrentIndex(8)
+
+    @Slot()
+    def _on_external_diff(self):
+        """Open the current diff in an external diff tool."""
+        from gitmgr.utils.settings import SettingsManager
+        tool = SettingsManager().external_diff_tool
+        if not tool:
+            QMessageBox.information(
+                self, "No Diff Tool",
+                "No external diff tool configured.\n"
+                "Set one in Preferences > General > External Tools.",
+            )
+            return
+        diff = self._diff_viewer.current_diff
+        if not diff or not self._repo_path:
+            return
+        try:
+            from gitmgr.core.external_tools import launch_diff_tool
+            file_path = diff.new_path or diff.old_path or ""
+            repo = pygit2.Repository(self._repo_path)
+            # Get old content from HEAD
+            old_content = b""
+            try:
+                head_commit = repo.head.peel(pygit2.Commit)
+                entry = head_commit.tree[file_path]
+                old_content = repo.get(entry.id).data
+            except (KeyError, AttributeError):
+                pass
+            # Get new content from working directory
+            full_path = os.path.join(self._repo_path, file_path)
+            new_content = b""
+            if os.path.exists(full_path):
+                with open(full_path, "rb") as f:
+                    new_content = f.read()
+            launch_diff_tool(
+                tool, old_content, new_content,
+                old_label=f"{file_path} (HEAD)",
+                new_label=f"{file_path} (working)",
+            )
+            self.statusBar().showMessage(f"Opened in {tool}", 3000)
+        except Exception as exc:
+            logger.error("External diff failed: {}", exc)
+            QMessageBox.warning(self, "External Diff Failed", str(exc))
+
+    @Slot(str)
+    def _on_external_merge(self, file_path: str):
+        """Open a conflict file in an external merge tool."""
+        from gitmgr.utils.settings import SettingsManager
+        tool = SettingsManager().external_merge_tool
+        if not tool:
+            QMessageBox.information(
+                self, "No Merge Tool",
+                "No external merge tool configured.\n"
+                "Set one in Preferences > General > External Tools.",
+            )
+            return
+        if not self._repo_path:
+            return
+        # Find the conflict data
+        conflict = None
+        for c in self._conflict_view._conflicts:
+            if c["path"] == file_path:
+                conflict = c
+                break
+        if not conflict:
+            return
+        try:
+            from gitmgr.core.external_tools import launch_merge_tool
+            output_path = os.path.join(self._repo_path, file_path)
+            launch_merge_tool(
+                tool,
+                base_content=conflict.get("ancestor") or b"",
+                ours_content=conflict.get("ours") or b"",
+                theirs_content=conflict.get("theirs") or b"",
+                output_path=output_path,
+            )
+            self.statusBar().showMessage(f"Opened in {tool}", 3000)
+        except Exception as exc:
+            logger.error("External merge failed: {}", exc)
+            QMessageBox.warning(self, "External Merge Failed", str(exc))
+
+    @Slot()
+    def _on_force_push_with_lease(self):
+        """Force push with lease after confirmation."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self, "Force Push",
+            "Force push with lease will overwrite the remote branch,\n"
+            "but only if no one else has pushed since your last fetch.\n\n"
+            "Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        self._progress_widget.start("Force pushing (with lease)...")
+        worker = PushWorker(
+            self._repo_path, force_with_lease=True,
+            preferred_ssh_key=self._resolve_ssh_key(),
+        )
+        worker.signals.progress.connect(self._progress_widget.update_progress)
+        worker.signals.message.connect(self._progress_widget.update_message)
+        worker.signals.finished.connect(self._progress_widget.on_finished)
+        worker.signals.finished.connect(self._on_push_done)
+        worker.signals.error.connect(self._progress_widget.on_error)
+        worker.signals.error.connect(
+            lambda msg, tb: self._on_remote_error(msg, tb, "force push")
+        )
+        self._progress_widget.cancelled.connect(worker.cancel)
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot()
+    def _on_delete_stale_branches(self):
+        """Delete stale branches after confirmation."""
+        if not self._repo:
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            from gitmgr.utils.settings import SettingsManager
+            engine = BranchEngine(self._repo.pygit2_repo)
+            days = SettingsManager().stale_branch_threshold_days
+            head = self._repo.head_branch_name
+            stale = engine.list_stale_branches(days=days, merged_into=head)
+
+            if not stale:
+                QMessageBox.information(
+                    self, "No Stale Branches",
+                    "No stale branches found.",
+                )
+                return
+
+            names = [sb.branch.name for sb in stale]
+            msg = (
+                f"Delete {len(names)} stale branch(es)?\n\n"
+                + "\n".join(f"  - {n}" for n in names)
+            )
+            reply = QMessageBox.question(
+                self, "Delete Stale Branches", msg,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+            deleted = 0
+            for name in names:
+                try:
+                    engine.delete_branch(name)
+                    deleted += 1
+                except Exception as exc:
+                    logger.warning("Failed to delete stale branch {}: {}", name, exc)
+
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Deleted {deleted} stale branch(es)", 5000
+            )
+        except Exception as exc:
+            logger.error("Stale branch cleanup failed: {}", exc)
+            QMessageBox.warning(self, "Cleanup Failed", str(exc))
 
     @Slot()
     def _on_about(self):

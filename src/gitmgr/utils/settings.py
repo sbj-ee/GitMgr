@@ -1,5 +1,7 @@
 """Application settings wrapper with typed accessors."""
 
+import json
+
 from PySide6.QtCore import QSettings
 
 from gitmgr.constants import APP_NAME, ORG_NAME
@@ -87,3 +89,96 @@ class SettingsManager:
     def remove_ssh_host_key(self, host: str):
         """Remove a per-host SSH key override."""
         self._settings.remove(f"ssh/host_keys/{host}")
+
+    # ── Commit Templates ─────────────────────────────────────────────
+
+    @property
+    def commit_templates(self) -> list[dict]:
+        """List of {name, content} dicts, stored as JSON."""
+        raw = self._settings.value("commit/templates", "[]")
+        try:
+            templates = json.loads(raw) if isinstance(raw, str) else []
+        except (json.JSONDecodeError, TypeError):
+            templates = []
+        return templates if isinstance(templates, list) else []
+
+    @commit_templates.setter
+    def commit_templates(self, templates: list[dict]):
+        self._settings.setValue("commit/templates", json.dumps(templates))
+
+    # ── User Profiles ─────────────────────────────────────────────────
+
+    @property
+    def user_profiles(self) -> list[dict]:
+        """List of {name, display_name, email, is_default} dicts."""
+        raw = self._settings.value("user/profiles", "[]")
+        try:
+            profiles = json.loads(raw) if isinstance(raw, str) else []
+        except (json.JSONDecodeError, TypeError):
+            profiles = []
+        return profiles if isinstance(profiles, list) else []
+
+    @user_profiles.setter
+    def user_profiles(self, profiles: list[dict]):
+        self._settings.setValue("user/profiles", json.dumps(profiles))
+
+    @property
+    def active_profile_name(self) -> str:
+        return self._settings.value("user/active_profile", "")
+
+    @active_profile_name.setter
+    def active_profile_name(self, name: str):
+        self._settings.setValue("user/active_profile", name)
+
+    # ── External Tools ────────────────────────────────────────────────
+
+    @property
+    def external_diff_tool(self) -> str:
+        return self._settings.value("tools/diff_tool", "")
+
+    @external_diff_tool.setter
+    def external_diff_tool(self, path: str):
+        self._settings.setValue("tools/diff_tool", path)
+
+    @property
+    def external_merge_tool(self) -> str:
+        return self._settings.value("tools/merge_tool", "")
+
+    @external_merge_tool.setter
+    def external_merge_tool(self, path: str):
+        self._settings.setValue("tools/merge_tool", path)
+
+    # ── Repository Bookmarks / Groups ─────────────────────────────────
+
+    @property
+    def bookmarked_repos(self) -> list[str]:
+        value = self._settings.value("bookmarks/repos", [])
+        return value if isinstance(value, list) else []
+
+    @bookmarked_repos.setter
+    def bookmarked_repos(self, repos: list[str]):
+        self._settings.setValue("bookmarks/repos", repos)
+
+    @property
+    def repo_groups(self) -> dict[str, list[str]]:
+        """Dict of group_name -> list of repo paths, stored as JSON."""
+        raw = self._settings.value("bookmarks/groups", "{}")
+        try:
+            groups = json.loads(raw) if isinstance(raw, str) else {}
+        except (json.JSONDecodeError, TypeError):
+            groups = {}
+        return groups if isinstance(groups, dict) else {}
+
+    @repo_groups.setter
+    def repo_groups(self, groups: dict[str, list[str]]):
+        self._settings.setValue("bookmarks/groups", json.dumps(groups))
+
+    # ── Stale Branch Detection ────────────────────────────────────────
+
+    @property
+    def stale_branch_threshold_days(self) -> int:
+        return int(self._settings.value("branch/stale_threshold_days", 90))
+
+    @stale_branch_threshold_days.setter
+    def stale_branch_threshold_days(self, days: int):
+        self._settings.setValue("branch/stale_threshold_days", days)

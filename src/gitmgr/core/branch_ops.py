@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import datetime
 import threading
+from datetime import timezone, timedelta
 
 import pygit2
 from loguru import logger
 
-from gitmgr.core.datatypes import BranchInfo
+from gitmgr.core.datatypes import BranchInfo, StaleBranchInfo
 from gitmgr.core.exceptions import BranchError
 
 
@@ -148,3 +150,96 @@ class BranchEngine:
                 raise BranchError(f"Branch not found: {name}")
             except pygit2.GitError as exc:
                 raise BranchError(f"Failed to delete '{name}': {exc}") from exc
+
+    # ── Stale branch detection ────────────────────────────────────────
+
+    def get_branch_last_commit_date(self, name: str) -> datetime.datetime:
+        """Get the date of the tip commit on a branch."""
+        try:
+            branch = self._repo.branches[name]
+            commit = self._repo.get(branch.target)
+            if commit is None or not isinstance(commit, pygit2.Commit):
+                raise BranchError(f"Cannot read tip commit for branch: {name}")
+            sig = commit.committer
+            tz = timezone(timedelta(minutes=sig.offset))
+            return datetime.datetime.fromtimestamp(sig.time, tz=tz)
+        except KeyError:
+            raise BranchError(f"Branch not found: {name}")
+
+    def is_branch_merged(self, name: str, into: str = "main") -> bool:
+        """Check if a branch is fully merged into the target branch.
+
+        Returns True if the merge base of the two branches equals
+        the branch's tip (i.e., all commits are reachable from target).
+        """
+        try:
+            branch = self._repo.branches[name]
+            target = self._repo.branches[into]
+        except KeyError:
+            return False
+
+        try:
+            merge_base = self._repo.merge_base(branch.target, target.target)
+        except pygit2.GitError:
+            return False
+
+        if merge_base is None:
+            return False
+        return merge_base == branch.target
+
+    def list_stale_branches(
+        self,
+        days: int = 90,
+        merged_into: str | None = None,
+    ) -> list[StaleBranchInfo]:
+        """List branches that are old or already merged.
+
+        Args:
+            days: Consider branches stale if their last commit is older than this.
+            merged_into: If set, also flag branches fully merged into this branch.
+
+        Returns:
+            List of StaleBranchInfo, skipping the current HEAD branch.
+        """
+        now = datetime.datetime.now(tz=timezone.utc)
+        threshold = now - timedelta(days=days)
+        stale = []
+
+        head_name = None
+        try:
+            if not self._repo.head_is_unborn and not self._repo.head_is_detached:
+                head_name = self._repo.head.shorthand
+        except pygit2.GitError:
+            pass
+
+        for name in self._repo.branches.local:
+            if name == head_name:
+                continue
+
+            try:
+                last_date = self.get_branch_last_commit_date(name)
+            except BranchError:
+                continue
+
+            is_old = last_date < threshold
+            is_merged = False
+            if merged_into:
+                is_merged = self.is_branch_merged(name, merged_into)
+
+            if is_old or is_merged:
+                days_stale = (now - last_date).days
+                branch = self._repo.branches[name]
+                info = BranchInfo(
+                    name=name,
+                    is_head=False,
+                    is_remote=False,
+                    target_oid=str(branch.target),
+                )
+                stale.append(StaleBranchInfo(
+                    branch=info,
+                    last_commit_date=last_date,
+                    is_merged=is_merged,
+                    days_stale=days_stale,
+                ))
+
+        return stale

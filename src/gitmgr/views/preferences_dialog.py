@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QTabWidget,
@@ -67,6 +68,14 @@ class PreferencesDialog(QDialog):
         self._ssh_tab = _SSHKeysTab(self._settings, self)
         self._ssh_tab.setting_changed.connect(self.settings_changed.emit)
         tabs.addTab(self._ssh_tab, "SSH Keys")
+
+        self._templates_tab = _TemplatesTab(self._settings, self)
+        self._templates_tab.setting_changed.connect(self.settings_changed.emit)
+        tabs.addTab(self._templates_tab, "Templates")
+
+        self._profiles_tab = _ProfilesTab(self._settings, self)
+        self._profiles_tab.setting_changed.connect(self.settings_changed.emit)
+        tabs.addTab(self._profiles_tab, "Profiles")
 
         layout.addWidget(tabs)
 
@@ -134,6 +143,56 @@ class _GeneralTab(QWidget):
         form.addRow("Auto-stash:", self._stash_check)
 
         layout.addLayout(form)
+
+        # External tools section
+        tools_group = QGroupBox("External Tools")
+        tools_form = QFormLayout(tools_group)
+
+        self._diff_tool_combo = QComboBox()
+        self._diff_tool_combo.setEditable(True)
+        self._diff_tool_combo.addItem("(None)")
+        from gitmgr.core.external_tools import detect_diff_tools
+        for tool in detect_diff_tools():
+            self._diff_tool_combo.addItem(tool)
+        saved_diff = self._settings.external_diff_tool
+        if saved_diff:
+            idx = self._diff_tool_combo.findText(saved_diff)
+            if idx >= 0:
+                self._diff_tool_combo.setCurrentIndex(idx)
+            else:
+                self._diff_tool_combo.setEditText(saved_diff)
+        self._diff_tool_combo.currentTextChanged.connect(self._on_diff_tool_changed)
+        tools_form.addRow("Diff tool:", self._diff_tool_combo)
+
+        self._merge_tool_combo = QComboBox()
+        self._merge_tool_combo.setEditable(True)
+        self._merge_tool_combo.addItem("(None)")
+        from gitmgr.core.external_tools import detect_merge_tools
+        for tool in detect_merge_tools():
+            self._merge_tool_combo.addItem(tool)
+        saved_merge = self._settings.external_merge_tool
+        if saved_merge:
+            idx = self._merge_tool_combo.findText(saved_merge)
+            if idx >= 0:
+                self._merge_tool_combo.setCurrentIndex(idx)
+            else:
+                self._merge_tool_combo.setEditText(saved_merge)
+        self._merge_tool_combo.currentTextChanged.connect(self._on_merge_tool_changed)
+        tools_form.addRow("Merge tool:", self._merge_tool_combo)
+
+        layout.addWidget(tools_group)
+
+        # Stale branch threshold
+        stale_group = QGroupBox("Stale Branches")
+        stale_form = QFormLayout(stale_group)
+        self._stale_spin = QSpinBox()
+        self._stale_spin.setRange(7, 365)
+        self._stale_spin.setSuffix(" days")
+        self._stale_spin.setValue(self._settings.stale_branch_threshold_days)
+        self._stale_spin.valueChanged.connect(self._on_stale_changed)
+        stale_form.addRow("Consider stale after:", self._stale_spin)
+        layout.addWidget(stale_group)
+
         layout.addStretch()
 
     @Slot(str)
@@ -159,6 +218,23 @@ class _GeneralTab(QWidget):
     @Slot(bool)
     def _on_stash_changed(self, enabled: bool):
         self._settings.auto_stash_enabled = enabled
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_diff_tool_changed(self, tool: str):
+        val = "" if tool == "(None)" else tool
+        self._settings.external_diff_tool = val
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_merge_tool_changed(self, tool: str):
+        val = "" if tool == "(None)" else tool
+        self._settings.external_merge_tool = val
+        self.setting_changed.emit()
+
+    @Slot(int)
+    def _on_stale_changed(self, days: int):
+        self._settings.stale_branch_threshold_days = days
         self.setting_changed.emit()
 
 
@@ -457,3 +533,259 @@ class _GenerateKeyDialog(QDialog):
     @property
     def passphrase(self) -> str:
         return self._passphrase_edit.text()
+
+
+class _TemplatesTab(QWidget):
+    """Commit message templates management."""
+
+    setting_changed = Signal()
+
+    def __init__(self, settings: SettingsManager, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._setup_ui()
+        self._refresh_list()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        # Template list
+        self._table = QTableWidget()
+        self._table.setColumnCount(1)
+        self._table.setHorizontalHeaderLabels(["Template Name"])
+        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.verticalHeader().hide()
+        self._table.currentCellChanged.connect(self._on_selection_changed)
+        layout.addWidget(self._table)
+
+        # Name + content editor
+        form = QFormLayout()
+        self._name_edit = QLineEdit()
+        self._name_edit.setPlaceholderText("Template name")
+        form.addRow("Name:", self._name_edit)
+
+        self._content_edit = QPlainTextEdit()
+        self._content_edit.setPlaceholderText(
+            "Template content...\n"
+            "Variables: {branch}, {date}, {author}"
+        )
+        self._content_edit.setMaximumHeight(100)
+        form.addRow("Content:", self._content_edit)
+        layout.addLayout(form)
+
+        # Buttons
+        btn_layout = QHBoxLayout()
+        add_btn = QPushButton("Add")
+        add_btn.clicked.connect(self._on_add)
+        btn_layout.addWidget(add_btn)
+
+        update_btn = QPushButton("Update")
+        update_btn.clicked.connect(self._on_update)
+        btn_layout.addWidget(update_btn)
+
+        remove_btn = QPushButton("Remove")
+        remove_btn.clicked.connect(self._on_remove)
+        btn_layout.addWidget(remove_btn)
+
+        btn_layout.addStretch()
+        layout.addLayout(btn_layout)
+
+    def _refresh_list(self):
+        templates = self._settings.commit_templates
+        self._table.setRowCount(len(templates))
+        for row, tmpl in enumerate(templates):
+            self._table.setItem(row, 0, QTableWidgetItem(tmpl.get("name", "")))
+
+    def _on_selection_changed(self, row, col, prev_row, prev_col):
+        if row < 0:
+            return
+        templates = self._settings.commit_templates
+        if row < len(templates):
+            tmpl = templates[row]
+            self._name_edit.setText(tmpl.get("name", ""))
+            self._content_edit.setPlainText(tmpl.get("content", ""))
+
+    @Slot()
+    def _on_add(self):
+        name = self._name_edit.text().strip()
+        content = self._content_edit.toPlainText()
+        if not name:
+            return
+        templates = self._settings.commit_templates
+        templates.append({"name": name, "content": content})
+        self._settings.commit_templates = templates
+        self._refresh_list()
+        self._name_edit.clear()
+        self._content_edit.clear()
+        self.setting_changed.emit()
+
+    @Slot()
+    def _on_update(self):
+        row = self._table.currentRow()
+        if row < 0:
+            return
+        templates = self._settings.commit_templates
+        if row < len(templates):
+            templates[row] = {
+                "name": self._name_edit.text().strip(),
+                "content": self._content_edit.toPlainText(),
+            }
+            self._settings.commit_templates = templates
+            self._refresh_list()
+            self.setting_changed.emit()
+
+    @Slot()
+    def _on_remove(self):
+        row = self._table.currentRow()
+        if row < 0:
+            return
+        templates = self._settings.commit_templates
+        if row < len(templates):
+            templates.pop(row)
+            self._settings.commit_templates = templates
+            self._refresh_list()
+            self._name_edit.clear()
+            self._content_edit.clear()
+            self.setting_changed.emit()
+
+
+class _ProfilesTab(QWidget):
+    """User profiles (committer identity) management."""
+
+    setting_changed = Signal()
+
+    def __init__(self, settings: SettingsManager, parent=None):
+        super().__init__(parent)
+        self._settings = settings
+        self._setup_ui()
+        self._refresh_list()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+
+        # Profile table
+        self._table = QTableWidget()
+        self._table.setColumnCount(3)
+        self._table.setHorizontalHeaderLabels(["Name", "Display Name", "Email"])
+        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._table.horizontalHeader().setStretchLastSection(True)
+        self._table.verticalHeader().hide()
+        self._table.currentCellChanged.connect(self._on_selection_changed)
+        layout.addWidget(self._table)
+
+        # Editor fields
+        form = QFormLayout()
+        self._name_edit = QLineEdit()
+        self._name_edit.setPlaceholderText("Profile identifier")
+        form.addRow("Profile name:", self._name_edit)
+
+        self._display_edit = QLineEdit()
+        self._display_edit.setPlaceholderText("Git user.name")
+        form.addRow("Display name:", self._display_edit)
+
+        self._email_edit = QLineEdit()
+        self._email_edit.setPlaceholderText("Git user.email")
+        form.addRow("Email:", self._email_edit)
+
+        self._default_check = QCheckBox("Default profile")
+        form.addRow("", self._default_check)
+        layout.addLayout(form)
+
+        # Buttons
+        btn_layout = QHBoxLayout()
+        add_btn = QPushButton("Add")
+        add_btn.clicked.connect(self._on_add)
+        btn_layout.addWidget(add_btn)
+
+        update_btn = QPushButton("Update")
+        update_btn.clicked.connect(self._on_update)
+        btn_layout.addWidget(update_btn)
+
+        remove_btn = QPushButton("Remove")
+        remove_btn.clicked.connect(self._on_remove)
+        btn_layout.addWidget(remove_btn)
+
+        btn_layout.addStretch()
+        layout.addLayout(btn_layout)
+
+    def _refresh_list(self):
+        profiles = self._settings.user_profiles
+        self._table.setRowCount(len(profiles))
+        for row, profile in enumerate(profiles):
+            name = profile.get("name", "")
+            if profile.get("is_default"):
+                name += " (default)"
+            self._table.setItem(row, 0, QTableWidgetItem(name))
+            self._table.setItem(
+                row, 1, QTableWidgetItem(profile.get("display_name", ""))
+            )
+            self._table.setItem(
+                row, 2, QTableWidgetItem(profile.get("email", ""))
+            )
+
+    def _on_selection_changed(self, row, col, prev_row, prev_col):
+        if row < 0:
+            return
+        profiles = self._settings.user_profiles
+        if row < len(profiles):
+            p = profiles[row]
+            self._name_edit.setText(p.get("name", ""))
+            self._display_edit.setText(p.get("display_name", ""))
+            self._email_edit.setText(p.get("email", ""))
+            self._default_check.setChecked(p.get("is_default", False))
+
+    @Slot()
+    def _on_add(self):
+        name = self._name_edit.text().strip()
+        display = self._display_edit.text().strip()
+        email = self._email_edit.text().strip()
+        if not name or not display:
+            return
+        profiles = self._settings.user_profiles
+        is_default = self._default_check.isChecked()
+        if is_default:
+            for p in profiles:
+                p["is_default"] = False
+        profiles.append({
+            "name": name, "display_name": display,
+            "email": email, "is_default": is_default,
+        })
+        self._settings.user_profiles = profiles
+        self._refresh_list()
+        self.setting_changed.emit()
+
+    @Slot()
+    def _on_update(self):
+        row = self._table.currentRow()
+        if row < 0:
+            return
+        profiles = self._settings.user_profiles
+        if row < len(profiles):
+            is_default = self._default_check.isChecked()
+            if is_default:
+                for p in profiles:
+                    p["is_default"] = False
+            profiles[row] = {
+                "name": self._name_edit.text().strip(),
+                "display_name": self._display_edit.text().strip(),
+                "email": self._email_edit.text().strip(),
+                "is_default": is_default,
+            }
+            self._settings.user_profiles = profiles
+            self._refresh_list()
+            self.setting_changed.emit()
+
+    @Slot()
+    def _on_remove(self):
+        row = self._table.currentRow()
+        if row < 0:
+            return
+        profiles = self._settings.user_profiles
+        if row < len(profiles):
+            profiles.pop(row)
+            self._settings.user_profiles = profiles
+            self._refresh_list()
+            self.setting_changed.emit()

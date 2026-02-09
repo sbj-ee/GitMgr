@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QMenu,
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import (
-    BranchInfo, RemoteInfo, StashEntry, SubmoduleInfo, TagInfo,
+    BranchInfo, RemoteInfo, StaleBranchInfo, StashEntry, SubmoduleInfo, TagInfo,
 )
 from gitmgr.delegates.sidebar_delegate import (
     AHEAD_ROLE,
@@ -57,6 +57,7 @@ class Sidebar(QWidget):
     submodule_update_requested = Signal(str)
     branch_compare_requested = Signal(str)
     pull_requests_clicked = Signal()
+    delete_stale_branches_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -145,15 +146,21 @@ class Sidebar(QWidget):
         remotes: list[RemoteInfo],
         head_branch: str | None = None,
         submodules: list[SubmoduleInfo] | None = None,
+        stale_branches: list[StaleBranchInfo] | None = None,
     ):
         """Update all sidebar sections."""
-        self._refresh_branches(branches, head_branch)
+        self._refresh_branches(branches, head_branch, stale_branches or [])
         self._refresh_tags(tags)
         self._refresh_stashes(stashes)
         self._refresh_remotes(remotes)
         self._refresh_submodules(submodules or [])
 
-    def _refresh_branches(self, branches: list[BranchInfo], head: str | None):
+    def _refresh_branches(
+        self,
+        branches: list[BranchInfo],
+        head: str | None,
+        stale_branches: list[StaleBranchInfo] | None = None,
+    ):
         """Update branch listings."""
         while self._local_item.childCount():
             self._local_item.removeChild(self._local_item.child(0))
@@ -161,6 +168,12 @@ class Sidebar(QWidget):
             self._remote_branches_item.removeChild(
                 self._remote_branches_item.child(0)
             )
+
+        # Build stale lookup
+        stale_map: dict[str, StaleBranchInfo] = {}
+        if stale_branches:
+            for sb in stale_branches:
+                stale_map[sb.branch.name] = sb
 
         remote_groups: dict[str, list[BranchInfo]] = {}
 
@@ -185,6 +198,19 @@ class Sidebar(QWidget):
                         tooltip.append(f"{branch.behind} behind")
                         item.setData(0, BEHIND_ROLE, branch.behind)
                     item.setToolTip(0, ", ".join(tooltip))
+
+                # Stale branch indicator
+                stale_info = stale_map.get(branch.name)
+                if stale_info:
+                    item.setForeground(0, QColor("#8b949e"))
+                    parts = []
+                    parts.append(f"Stale: {stale_info.days_stale} days old")
+                    if stale_info.is_merged:
+                        parts.append("(merged)")
+                    existing_tip = item.toolTip(0)
+                    if existing_tip:
+                        parts.insert(0, existing_tip)
+                    item.setToolTip(0, " | ".join(parts))
 
         for remote_name, rbranches in remote_groups.items():
             group = QTreeWidgetItem(self._remote_branches_item, [remote_name])
@@ -269,12 +295,17 @@ class Sidebar(QWidget):
         if not item:
             return
 
-        # BRANCHES section header — offer "New Branch..."
+        # BRANCHES section header — offer "New Branch..." and stale cleanup
         if item is self._branches_item or item is self._local_item:
             menu = QMenu(self)
             new_branch_action = menu.addAction("New Branch...")
             new_branch_action.triggered.connect(
                 self.branch_create_requested.emit
+            )
+            menu.addSeparator()
+            delete_stale_action = menu.addAction("Delete Stale Branches...")
+            delete_stale_action.triggered.connect(
+                self.delete_stale_branches_requested.emit
             )
             menu.exec(self._tree.mapToGlobal(pos))
             return

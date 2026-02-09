@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import BlameLineInfo
+from gitmgr.utils.constants import mono_font
+from gitmgr.utils.theme import get_theme_colors
 
 
 class BlameView(QWidget):
@@ -45,10 +47,7 @@ class BlameView(QWidget):
         self._table.verticalHeader().setDefaultSectionSize(20)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
 
-        font = QFont("Menlo", 11)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
-        self._table.setFont(font)
+        self._table.setFont(mono_font())
 
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -63,15 +62,16 @@ class BlameView(QWidget):
         self._path_label.setText(f"Blame: {path}")
         self._table.setRowCount(len(blame_lines))
 
-        # Assign colors to unique commits
+        # Assign colors to unique commits (theme-aware)
         commit_colors = {}
+        colors = get_theme_colors()
         palette = [
-            QColor(255, 255, 230),  # light yellow
-            QColor(230, 255, 230),  # light green
-            QColor(230, 240, 255),  # light blue
-            QColor(255, 230, 255),  # light pink
-            QColor(255, 240, 230),  # light orange
-            QColor(240, 230, 255),  # light purple
+            colors["blame_bg_1"],
+            colors["blame_bg_2"],
+            colors["blame_bg_3"],
+            colors["blame_bg_4"],
+            colors["blame_bg_5"],
+            colors["blame_bg_6"],
         ]
 
         for i, line in enumerate(blame_lines):

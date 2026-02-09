@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QFont
@@ -41,12 +42,12 @@ class WelcomeView(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 40, 40, 40)
+        layout.setContentsMargins(60, 40, 60, 40)
 
         # Title
         title = QLabel(APP_DISPLAY_NAME)
         title_font = QFont()
-        title_font.setPointSize(24)
+        title_font.setPointSize(28)
         title_font.setBold(True)
         title.setFont(title_font)
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -54,44 +55,50 @@ class WelcomeView(QWidget):
 
         # Subtitle
         subtitle = QLabel("A cross-platform Git repository manager")
+        subtitle_font = QFont()
+        subtitle_font.setPointSize(13)
+        subtitle.setFont(subtitle_font)
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        subtitle.setStyleSheet("color: #6a737d; font-size: 14px;")
+        subtitle.setStyleSheet("color: #6a737d;")
         layout.addWidget(subtitle)
 
-        layout.addSpacing(20)
+        layout.addSpacing(24)
 
-        # Action buttons
+        # Quick action buttons row
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
 
-        open_btn = QPushButton("Open Repository...")
-        open_btn.setFixedWidth(200)
+        open_btn = QPushButton("\u2702  Open Repository...")
+        open_btn.setFixedSize(200, 36)
         open_btn.clicked.connect(self.open_requested)
         btn_layout.addWidget(open_btn)
 
-        clone_btn = QPushButton("Clone Repository...")
-        clone_btn.setFixedWidth(200)
+        clone_btn = QPushButton("\u2913  Clone Repository...")
+        clone_btn.setFixedSize(200, 36)
         clone_btn.clicked.connect(self.clone_requested)
         btn_layout.addWidget(clone_btn)
 
         btn_layout.addStretch()
         layout.addLayout(btn_layout)
 
-        layout.addSpacing(20)
+        layout.addSpacing(24)
 
         # Search/filter
         self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText("Filter repositories...")
+        self._search_edit.setPlaceholderText("\u2315  Filter repositories...")
         self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.setFixedHeight(30)
         self._search_edit.textChanged.connect(self._filter_repos)
         layout.addWidget(self._search_edit)
 
-        layout.addSpacing(8)
+        layout.addSpacing(12)
 
         # Bookmarked repositories section
-        bookmarks_label = QLabel("Bookmarks")
-        bookmarks_label.setStyleSheet("font-weight: bold; font-size: 14px;")
-        layout.addWidget(bookmarks_label)
+        self._bookmarks_label = QLabel("\u2605  Bookmarks")
+        self._bookmarks_label.setStyleSheet(
+            "font-weight: bold; font-size: 13px; padding: 2px 0;"
+        )
+        layout.addWidget(self._bookmarks_label)
 
         self._bookmarks_list = QListWidget()
         self._bookmarks_list.setAlternatingRowColors(True)
@@ -100,11 +107,13 @@ class WelcomeView(QWidget):
         self._bookmarks_list.itemDoubleClicked.connect(self._on_item_activated)
         layout.addWidget(self._bookmarks_list)
 
-        layout.addSpacing(8)
+        layout.addSpacing(12)
 
         # Recent repositories section
-        recent_label = QLabel("Recent Repositories")
-        recent_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        recent_label = QLabel("\u29D7  Recent Repositories")
+        recent_label.setStyleSheet(
+            "font-weight: bold; font-size: 13px; padding: 2px 0;"
+        )
         layout.addWidget(recent_label)
 
         self._recent_list = QListWidget()
@@ -142,23 +151,60 @@ class WelcomeView(QWidget):
         self._bookmarks_list.setVisible(self._bookmarks_list.count() > 0)
 
     def _refresh_recent_list(self):
-        """Reload recent repos from QSettings."""
+        """Reload recent repos from QSettings, grouped by recency."""
         self._recent_list.clear()
         settings = QSettings()
         recent = settings.value("recent_repos", []) or []
 
         valid = []
+        now = time.time()
+        day_seconds = 86400
         for path in recent:
             if os.path.isdir(path):
-                valid.append(path)
+                try:
+                    mtime = os.path.getmtime(path)
+                except OSError:
+                    mtime = 0
+                age_days = (now - mtime) / day_seconds
+                valid.append((path, age_days))
 
-        for path in valid:
-            name = os.path.basename(path)
-            item = QListWidgetItem(f"{name}\n{path}")
-            item.setData(Qt.ItemDataRole.UserRole, path)
-            self._recent_list.addItem(item)
+        if valid:
+            # Group by recency
+            groups = [
+                ("Today", []),
+                ("This Week", []),
+                ("Older", []),
+            ]
+            for path, age in valid:
+                if age < 1:
+                    groups[0][1].append(path)
+                elif age < 7:
+                    groups[1][1].append(path)
+                else:
+                    groups[2][1].append(path)
 
-        has_items = self._recent_list.count() > 0
+            for label, paths in groups:
+                if not paths:
+                    continue
+                # Section header item
+                header = QListWidgetItem(f"  {label}")
+                header.setFlags(Qt.ItemFlag.NoItemFlags)
+                header_font = header.font()
+                header_font.setBold(True)
+                header_font.setPointSize(header_font.pointSize() - 1)
+                header.setFont(header_font)
+                self._recent_list.addItem(header)
+
+                for path in paths:
+                    name = os.path.basename(path)
+                    item = QListWidgetItem(f"    {name}\n    {path}")
+                    item.setData(Qt.ItemDataRole.UserRole, path)
+                    self._recent_list.addItem(item)
+
+        has_items = any(
+            self._recent_list.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self._recent_list.count())
+        ) if self._recent_list.count() > 0 else False
         self._clear_btn.setEnabled(has_items)
         if not has_items:
             placeholder = QListWidgetItem("No recent repositories")

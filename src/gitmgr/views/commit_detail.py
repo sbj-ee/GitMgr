@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from gitmgr.core.datatypes import CommitInfo, DiffFileInfo, FileEntry, FileStatus
 from gitmgr.models.file_status_model import FileStatusModel
 from gitmgr.views.diff_viewer import DiffViewer
+from gitmgr.utils.constants import mono_font
 
 
 class FileStatsDelegate(QStyledItemDelegate):
@@ -113,9 +114,7 @@ class CommitDetailView(QWidget):
         self._sha_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        mono = QFont("Menlo", 11)
-        mono.setStyleHint(QFont.StyleHint.Monospace)
-        mono.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        mono = mono_font()
         self._sha_label.setFont(mono)
         self._sha_label.setStyleSheet("color: #666;")
         sha_row.addWidget(self._sha_label)

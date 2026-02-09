@@ -78,3 +78,11 @@ class LFSError(GitMgrError):
 
 class ExternalToolError(GitMgrError):
     """Raised when an external diff/merge tool operation fails."""
+
+
+class WorktreeError(GitMgrError):
+    """Raised when a worktree operation fails."""
+
+
+class SnapshotError(GitMgrError):
+    """Raised when a snapshot operation fails."""

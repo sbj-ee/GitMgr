@@ -7,7 +7,30 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from gitmgr.constants import APP_NAME, ORG_NAME
-from gitmgr.views.main_window import MainWindow
+
+
+class GitMgrApp:
+    """Application-level window manager."""
+
+    def __init__(self):
+        self._windows: list = []
+
+    def create_window(self):
+        """Create and track a new MainWindow."""
+        from gitmgr.views.main_window import MainWindow
+
+        window = MainWindow(app=self)
+        self._windows.append(window)
+        return window
+
+    def remove_window(self, window):
+        """Remove a window from tracking."""
+        if window in self._windows:
+            self._windows.remove(window)
+
+    @property
+    def window_count(self) -> int:
+        return len(self._windows)
 
 
 def _set_macos_process_name(name: str):
@@ -84,8 +107,11 @@ def main():
     from gitmgr.utils.theme import apply_theme, current_theme
     apply_theme(current_theme())
 
-    window = MainWindow()
+    mgr = GitMgrApp()
+    window = mgr.create_window()
     window.show()
+
+    app.lastWindowClosed.connect(app.quit)
 
     sys.exit(app.exec())
 

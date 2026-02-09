@@ -196,6 +196,7 @@ class WorkingCopyView(QWidget):
     gitignore_requested = Signal(str)
     blame_requested = Signal(str)
     file_history_requested = Signal(str)
+    reveal_in_history_requested = Signal(str)  # file path
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -665,6 +666,11 @@ class WorkingCopyView(QWidget):
             history_action.triggered.connect(
                 lambda: self.file_history_requested.emit(entry.path)
             )
+            menu.addSeparator()
+            reveal_action = menu.addAction("Reveal in History")
+            reveal_action.triggered.connect(
+                lambda: self.reveal_in_history_requested.emit(entry.path)
+            )
 
         menu.exec(widget.mapToGlobal(pos))
 
@@ -717,6 +723,11 @@ class WorkingCopyView(QWidget):
             )
             history_action.triggered.connect(
                 lambda: self.file_history_requested.emit(entry.path)
+            )
+            menu.addSeparator()
+            reveal_action = menu.addAction("Reveal in History")
+            reveal_action.triggered.connect(
+                lambda: self.reveal_in_history_requested.emit(entry.path)
             )
 
         menu.exec(widget.mapToGlobal(pos))

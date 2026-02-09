@@ -74,8 +74,9 @@ from gitmgr.workers.status_worker import StatusWorker
 class MainWindow(QMainWindow):
     """Main application window with sidebar, center panel, and detail panel."""
 
-    def __init__(self):
+    def __init__(self, app=None):
         super().__init__()
+        self._app = app  # GitMgrApp for multi-window management
         self._repo_path: Optional[str] = None
         self._repo: Optional[GitRepository] = None
         self._settings = QSettings()
@@ -84,6 +85,10 @@ class MainWindow(QMainWindow):
         self._tab_states: list[dict] = []
         self._current_tab_index: int = -1
         self._switching_tabs: bool = False
+
+        # Navigation history (per-tab, stored in tab_states)
+        self._nav_back: list[tuple[int, dict]] = []
+        self._nav_forward: list[tuple[int, dict]] = []
 
         # Debounce timer for auto-refresh
         self._refresh_timer = QTimer(self)
@@ -124,10 +129,10 @@ class MainWindow(QMainWindow):
         self._sidebar = Sidebar()
         self._sidebar.setMinimumWidth(SIDEBAR_MIN_WIDTH)
         self._sidebar.working_copy_clicked.connect(
-            lambda: self._center_stack.setCurrentIndex(0)
+            lambda: self._navigate_to_page(0)
         )
         self._sidebar.history_clicked.connect(
-            lambda: self._center_stack.setCurrentIndex(1)
+            lambda: self._navigate_to_page(1)
         )
         self._sidebar.branch_checkout_requested.connect(self._on_checkout_branch)
         self._sidebar.branch_create_requested.connect(self._on_create_branch)
@@ -147,6 +152,18 @@ class MainWindow(QMainWindow):
         self._sidebar.pull_requests_clicked.connect(self._on_show_pull_requests)
         self._sidebar.delete_stale_branches_requested.connect(
             self._on_delete_stale_branches
+        )
+        self._sidebar.show_branch_in_history.connect(
+            self._on_show_branch_in_history
+        )
+        self._sidebar.tag_export_zip_requested.connect(
+            self._on_tag_export_zip
+        )
+        self._sidebar.branch_rename_requested.connect(
+            self._on_rename_branch
+        )
+        self._sidebar.branch_merge_drag_requested.connect(
+            self._on_merge_branch_drag
         )
 
         # Center: Working copy + commit panel in a vertical splitter
@@ -171,6 +188,9 @@ class MainWindow(QMainWindow):
         self._working_copy.gitignore_requested.connect(self._on_add_to_gitignore)
         self._working_copy.blame_requested.connect(self._show_blame)
         self._working_copy.file_history_requested.connect(self._on_file_history)
+        self._working_copy.reveal_in_history_requested.connect(
+            self._on_reveal_in_history
+        )
         self._center_stack.addWidget(self._working_copy)
 
         # History view (page 1)
@@ -181,6 +201,10 @@ class MainWindow(QMainWindow):
         self._history_view.browse_commit_requested.connect(
             self._on_browse_commit_files
         )
+        self._history_view.checkout_file_requested.connect(
+            self._on_checkout_file_from_commit
+        )
+        self._history_view.export_zip_requested.connect(self._on_export_zip)
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -291,14 +315,20 @@ class MainWindow(QMainWindow):
         add_tab_btn.setAutoRaise(True)
         add_tab_btn.setFixedSize(24, 24)
         add_tab_btn.clicked.connect(self._on_open_repository)
-        self._tab_bar.setCornerWidget(add_tab_btn)
+        self._add_tab_btn = add_tab_btn
 
         # Root layout: tab bar + splitter
         root_widget = QWidget()
         root_layout = QVBoxLayout(root_widget)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
-        root_layout.addWidget(self._tab_bar)
+
+        tab_row = QHBoxLayout()
+        tab_row.setContentsMargins(0, 0, 0, 0)
+        tab_row.setSpacing(0)
+        tab_row.addWidget(self._tab_bar)
+        tab_row.addWidget(self._add_tab_btn)
+        root_layout.addLayout(tab_row)
         root_layout.addWidget(self._main_splitter)
         self.setCentralWidget(root_widget)
 
@@ -325,6 +355,13 @@ class MainWindow(QMainWindow):
 
         self._recent_menu = file_menu.addMenu("Recent Repositories")
         self._update_recent_repos_menu()
+
+        file_menu.addSeparator()
+
+        new_window_action = QAction("&New Window", self)
+        new_window_action.setShortcut(QKeySequence("Ctrl+Shift+N"))
+        new_window_action.triggered.connect(self._on_new_window)
+        file_menu.addAction(new_window_action)
 
         file_menu.addSeparator()
 
@@ -471,12 +508,12 @@ class MainWindow(QMainWindow):
 
         wc_action = QAction("&Working Copy", self)
         wc_action.setShortcut(QKeySequence("Ctrl+1"))
-        wc_action.triggered.connect(lambda: self._center_stack.setCurrentIndex(0))
+        wc_action.triggered.connect(lambda: self._navigate_to_page(0))
         view_menu.addAction(wc_action)
 
         history_action = QAction("&History", self)
         history_action.setShortcut(QKeySequence("Ctrl+2"))
-        history_action.triggered.connect(lambda: self._center_stack.setCurrentIndex(1))
+        history_action.triggered.connect(lambda: self._navigate_to_page(1))
         view_menu.addAction(history_action)
 
         reflog_action = QAction("&Reflog", self)
@@ -511,7 +548,24 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
 
+        self._back_action = QAction("\u25C0", self)  # ◀
+        self._back_action.setToolTip("Navigate back (Alt+Left)")
+        self._back_action.setShortcut(QKeySequence("Alt+Left"))
+        self._back_action.setEnabled(False)
+        self._back_action.triggered.connect(self._nav_go_back)
+        toolbar.addAction(self._back_action)
+
+        self._forward_action = QAction("\u25B6", self)  # ▶
+        self._forward_action.setToolTip("Navigate forward (Alt+Right)")
+        self._forward_action.setShortcut(QKeySequence("Alt+Right"))
+        self._forward_action.setEnabled(False)
+        self._forward_action.triggered.connect(self._nav_go_forward)
+        toolbar.addAction(self._forward_action)
+
+        toolbar.addSeparator()
+
         self._commit_action = QAction("Commit", self)
+        self._commit_action.setToolTip("Create commit from staged changes")
         self._commit_action.setEnabled(False)
         toolbar.addAction(self._commit_action)
 
@@ -520,6 +574,7 @@ class MainWindow(QMainWindow):
         # Pull button with merge/rebase dropdown
         self._pull_btn = QToolButton(self)
         self._pull_btn.setText("Pull")
+        self._pull_btn.setToolTip("Pull changes from remote (Ctrl+Shift+P)")
         self._pull_btn.setEnabled(False)
         self._pull_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self._pull_btn.clicked.connect(self._on_pull)
@@ -534,6 +589,7 @@ class MainWindow(QMainWindow):
         # Push button with force-with-lease dropdown
         self._push_btn = QToolButton(self)
         self._push_btn.setText("Push")
+        self._push_btn.setToolTip("Push changes to remote")
         self._push_btn.setEnabled(False)
         self._push_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self._push_btn.clicked.connect(self._on_push)
@@ -546,19 +602,29 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self._push_btn)
 
         self._fetch_action = QAction("Fetch", self)
+        self._fetch_action.setToolTip("Fetch from remote")
         self._fetch_action.setEnabled(False)
         self._fetch_action.triggered.connect(self._on_fetch)
         toolbar.addAction(self._fetch_action)
 
+        self._sync_action = QAction("Sync", self)
+        self._sync_action.setToolTip("Pull then push (Ctrl+Shift+Y)")
+        self._sync_action.setShortcut(QKeySequence("Ctrl+Shift+Y"))
+        self._sync_action.setEnabled(False)
+        self._sync_action.triggered.connect(self._on_sync)
+        toolbar.addAction(self._sync_action)
+
         toolbar.addSeparator()
 
         self._branch_action = QAction("Branch", self)
+        self._branch_action.setToolTip("Create new branch (Ctrl+B)")
         self._branch_action.setShortcut(QKeySequence("Ctrl+B"))
         self._branch_action.setEnabled(False)
         self._branch_action.triggered.connect(self._on_create_branch)
         toolbar.addAction(self._branch_action)
 
         self._stash_action = QAction("Stash", self)
+        self._stash_action.setToolTip("Save changes to stash")
         self._stash_action.setEnabled(False)
         self._stash_action.triggered.connect(self._on_stash_save)
         toolbar.addAction(self._stash_action)
@@ -569,6 +635,9 @@ class MainWindow(QMainWindow):
         self.setStatusBar(status)
 
         self._branch_label = QLabel("No repository")
+        branch_font = self._branch_label.font()
+        branch_font.setBold(True)
+        self._branch_label.setFont(branch_font)
         status.addWidget(self._branch_label)
 
         self._progress_widget = StatusBarProgress()
@@ -581,13 +650,16 @@ class MainWindow(QMainWindow):
         status.addPermanentWidget(self._sync_label)
 
     def _restore_geometry(self):
-        """Restore window geometry from settings."""
+        """Restore window geometry and splitter state from settings."""
         geometry = self._settings.value("mainwindow/geometry")
         if geometry:
             self.restoreGeometry(geometry)
         state = self._settings.value("mainwindow/state")
         if state:
             self.restoreState(state)
+        splitter_state = self._settings.value("mainwindow/splitter")
+        if splitter_state:
+            self._main_splitter.restoreState(splitter_state)
 
     def _setup_command_palette(self):
         """Create the command palette and register all commands."""
@@ -608,12 +680,12 @@ class MainWindow(QMainWindow):
             ),
             PaletteCommand(
                 "Show Working Copy", "Switch to working copy view",
-                lambda: self._center_stack.setCurrentIndex(0),
+                lambda: self._navigate_to_page(0),
                 "Ctrl+1", category="View",
             ),
             PaletteCommand(
                 "Show History", "Switch to commit history view",
-                lambda: self._center_stack.setCurrentIndex(1),
+                lambda: self._navigate_to_page(1),
                 "Ctrl+2", category="View",
             ),
             PaletteCommand(
@@ -728,6 +800,23 @@ class MainWindow(QMainWindow):
                 "Bookmark Repository", "Bookmark the current repository",
                 self._on_bookmark_current_repo, "", category="File",
             ),
+            PaletteCommand(
+                "Navigate Back", "Go back in navigation history",
+                self._nav_go_back, "Alt+Left", category="View",
+            ),
+            PaletteCommand(
+                "Navigate Forward", "Go forward in navigation history",
+                self._nav_go_forward, "Alt+Right", category="View",
+            ),
+            PaletteCommand(
+                "Export as ZIP", "Export current commit as ZIP archive",
+                lambda: self._on_export_zip(self._repo.head_oid) if self._repo else None,
+                "", category="Repository",
+            ),
+            PaletteCommand(
+                "Sync", "Pull then push to remote",
+                self._on_sync, "Ctrl+Shift+Y", category="Remote",
+            ),
         ])
 
         # Global shortcut
@@ -774,15 +863,32 @@ class MainWindow(QMainWindow):
         self._palette.show_palette()
 
     def closeEvent(self, event):
-        """Save window geometry and open tabs on close."""
+        """Save window geometry, splitter state, and open tabs on close."""
         self._settings.setValue("mainwindow/geometry", self.saveGeometry())
         self._settings.setValue("mainwindow/state", self.saveState())
+        self._settings.setValue(
+            "mainwindow/splitter", self._main_splitter.saveState()
+        )
         # Persist open tabs
         self._save_current_tab_state()
         tab_paths = [t["repo_path"] for t in self._tab_states]
         self._settings.setValue("open_tabs", tab_paths)
         self._settings.setValue("active_tab_index", self._current_tab_index)
+        # Remove from app-level window tracking
+        if self._app:
+            self._app.remove_window(self)
         super().closeEvent(event)
+
+    @Slot()
+    def _on_new_window(self):
+        """Open a new application window."""
+        if self._app:
+            window = self._app.create_window()
+            window.show()
+        else:
+            # Fallback if no app manager
+            window = MainWindow()
+            window.show()
 
     # ── Repository management ────────────────────────────────────────
 
@@ -836,6 +942,8 @@ class MainWindow(QMainWindow):
             "center_page_index": 0,
             "right_page_index": 0,
             "commit_draft": "",
+            "nav_back": [],
+            "nav_forward": [],
         }
         self._tab_states.append(new_state)
 
@@ -885,6 +993,8 @@ class MainWindow(QMainWindow):
         state["center_page_index"] = self._center_stack.currentIndex()
         state["right_page_index"] = self._right_stack.currentIndex()
         state["commit_draft"] = self._commit_panel.message
+        state["nav_back"] = list(self._nav_back)
+        state["nav_forward"] = list(self._nav_forward)
 
     def _restore_tab_state(self, index: int):
         """Load state from self._tab_states[index] into the UI."""
@@ -902,6 +1012,9 @@ class MainWindow(QMainWindow):
         self._center_stack.setCurrentIndex(state["center_page_index"])
         self._right_stack.setCurrentIndex(state["right_page_index"])
         self._commit_panel.set_message_draft(state["commit_draft"])
+        self._nav_back = list(state.get("nav_back", []))
+        self._nav_forward = list(state.get("nav_forward", []))
+        self._update_nav_actions()
         self._auto_fetch_timer.start()
 
     @Slot(int)
@@ -990,6 +1103,7 @@ class MainWindow(QMainWindow):
         self._pull_btn.setEnabled(True)
         self._push_btn.setEnabled(True)
         self._fetch_action.setEnabled(True)
+        self._sync_action.setEnabled(True)
         self._branch_action.setEnabled(True)
         self._stash_action.setEnabled(True)
         self._refresh_action.setEnabled(True)
@@ -1107,7 +1221,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _on_parent_commit_clicked(self, oid: str):
         """Navigate to a parent commit in the history view."""
-        self._center_stack.setCurrentIndex(1)  # Show history view
+        self._navigate_to_page(1)  # Show history view
         if not self._history_view.select_commit_by_oid(oid):
             self.statusBar().showMessage(
                 "Parent commit not in current history view", 3000
@@ -1262,7 +1376,8 @@ class MainWindow(QMainWindow):
         if not self._repo_path:
             return
 
-        self._center_stack.setCurrentWidget(self._pr_list_view)
+        pr_index = self._center_stack.indexOf(self._pr_list_view)
+        self._navigate_to_page(pr_index)
 
         if not PullRequestEngine.is_gh_available():
             self._pr_list_view.show_unavailable(
@@ -1432,7 +1547,7 @@ class MainWindow(QMainWindow):
                 # Get full conflict data and show conflict view
                 conflict_data = engine.get_conflicts()
                 self._conflict_view.set_conflicts(conflict_data)
-                self._center_stack.setCurrentIndex(2)  # Show conflict view
+                self._navigate_to_page(2)  # Show conflict view
             else:
                 self.statusBar().showMessage(
                     f"Merged '{name}' ({merge_type})", 5000
@@ -1470,7 +1585,7 @@ class MainWindow(QMainWindow):
             engine = MergeEngine(repo)
             engine.abort()
             self._conflict_view.clear()
-            self._center_stack.setCurrentIndex(0)  # Back to working copy
+            self._navigate_to_page(0)  # Back to working copy
             self._refresh_status()
             self.statusBar().showMessage("Merge aborted", 3000)
         except Exception as exc:
@@ -1510,7 +1625,7 @@ class MainWindow(QMainWindow):
             repo.state_cleanup()
 
             self._conflict_view.clear()
-            self._center_stack.setCurrentIndex(0)  # Back to working copy
+            self._navigate_to_page(0)  # Back to working copy
             self._refresh_status()
             self._refresh_history()
             self._refresh_sidebar()
@@ -1573,7 +1688,8 @@ class MainWindow(QMainWindow):
         repo = pygit2.Repository(self._repo_path)
         branch_names = sorted(repo.branches.local)
         self._branch_compare_view.set_branches(branch_names)
-        self._center_stack.setCurrentWidget(self._branch_compare_view)
+        compare_index = self._center_stack.indexOf(self._branch_compare_view)
+        self._navigate_to_page(compare_index)
 
     @Slot(str)
     def _on_branch_compare_with_current(self, other_branch: str):
@@ -1596,7 +1712,8 @@ class MainWindow(QMainWindow):
         branch_names = sorted(repo.branches.local)
         self._branch_compare_view.set_branches(branch_names)
         self._branch_compare_view.pre_select(current_branch, other_branch)
-        self._center_stack.setCurrentWidget(self._branch_compare_view)
+        compare_index = self._center_stack.indexOf(self._branch_compare_view)
+        self._navigate_to_page(compare_index)
         self._on_branch_compare(current_branch, other_branch)
 
     @Slot(str, str)
@@ -2002,7 +2119,7 @@ class MainWindow(QMainWindow):
             engine = ReflogEngine(repo)
             entries = engine.list_entries()
             self._reflog_view.set_entries(entries)
-            self._center_stack.setCurrentIndex(3)  # Reflog view
+            self._navigate_to_page(3)  # Reflog view
         except Exception as exc:
             logger.error("Reflog failed: {}", exc)
             self.statusBar().showMessage(f"Reflog failed: {exc}", 5000)
@@ -2065,7 +2182,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("No commits to rebase", 3000)
                 return
             self._rebase_view.set_steps(steps)
-            self._center_stack.setCurrentIndex(4)  # Show rebase view
+            self._navigate_to_page(4)  # Show rebase view
         except Exception as exc:
             logger.error("Rebase plan failed: {}", exc)
             QMessageBox.warning(self, "Rebase Failed", str(exc))
@@ -2091,7 +2208,7 @@ class MainWindow(QMainWindow):
             engine = RebaseEngine(repo)
             new_oid = engine.execute_rebase(steps)
             self._rebase_view.clear()
-            self._center_stack.setCurrentIndex(1)  # Back to history
+            self._navigate_to_page(1)  # Back to history
             self._refresh_status()
             self._refresh_history()
             self._refresh_sidebar()
@@ -2106,7 +2223,7 @@ class MainWindow(QMainWindow):
     def _on_cancel_rebase(self):
         """Cancel the rebase and return to working copy."""
         self._rebase_view.clear()
-        self._center_stack.setCurrentIndex(0)
+        self._navigate_to_page(0)
 
     # ── Cherry-pick ───────────────────────────────────────────────────
 
@@ -2254,7 +2371,7 @@ class MainWindow(QMainWindow):
             commits = walker.file_history(path)
             if commits:
                 self._history_view.set_commits(commits, has_more=False)
-                self._center_stack.setCurrentIndex(1)  # Switch to history
+                self._navigate_to_page(1)  # Switch to history
                 self.statusBar().showMessage(
                     f"File history: {path} ({len(commits)} commits)", 5000
                 )
@@ -3058,7 +3175,7 @@ class MainWindow(QMainWindow):
         if not self._repo:
             return
         self._revision_browser.set_commit(self._repo, oid)
-        self._center_stack.setCurrentIndex(8)
+        self._navigate_to_page(8)
 
     @Slot()
     def _on_external_diff(self):
@@ -3220,6 +3337,231 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Stale branch cleanup failed: {}", exc)
             QMessageBox.warning(self, "Cleanup Failed", str(exc))
+
+    # ── Navigation history ────────────────────────────────────────────
+
+    def _capture_nav_context(self) -> tuple[int, dict]:
+        """Capture current view state for navigation."""
+        return (self._center_stack.currentIndex(), {})
+
+    def _push_navigation(self):
+        """Push current state to back stack before navigating."""
+        ctx = self._capture_nav_context()
+        self._nav_back.append(ctx)
+        self._nav_forward.clear()
+        if len(self._nav_back) > 50:
+            self._nav_back.pop(0)
+        self._update_nav_actions()
+
+    def _navigate_to_page(self, index: int):
+        """Navigate to a center stack page, pushing to nav history."""
+        current = self._center_stack.currentIndex()
+        if current != index:
+            self._push_navigation()
+        self._center_stack.setCurrentIndex(index)
+
+    @Slot()
+    def _nav_go_back(self):
+        """Go back in navigation history."""
+        if not self._nav_back:
+            return
+        self._nav_forward.append(self._capture_nav_context())
+        page_idx, ctx = self._nav_back.pop()
+        self._center_stack.setCurrentIndex(page_idx)
+        self._update_nav_actions()
+
+    @Slot()
+    def _nav_go_forward(self):
+        """Go forward in navigation history."""
+        if not self._nav_forward:
+            return
+        self._nav_back.append(self._capture_nav_context())
+        page_idx, ctx = self._nav_forward.pop()
+        self._center_stack.setCurrentIndex(page_idx)
+        self._update_nav_actions()
+
+    def _update_nav_actions(self):
+        """Enable/disable back/forward buttons based on stack state."""
+        self._back_action.setEnabled(bool(self._nav_back))
+        self._forward_action.setEnabled(bool(self._nav_forward))
+
+    # ── C4/C5/C6/C7: Navigation & history signal handlers ─────────────
+
+    @Slot(str)
+    def _on_reveal_in_history(self, path: str):
+        """Switch to history view filtered by file."""
+        self._navigate_to_page(1)
+        self._history_view.set_file_filter(path)
+        # TODO: Future - re-run LogWorker with file filter
+
+    @Slot(str)
+    def _on_show_branch_in_history(self, branch_name: str):
+        """Switch to history and scroll to tip of branch."""
+        self._navigate_to_page(1)
+        # Find the branch ref and try to select its commit
+        if self._repo:
+            try:
+                branch = self._repo._repo.branches[branch_name]
+                oid = str(branch.target)
+                self._history_view.select_commit_by_oid(oid)
+            except (KeyError, Exception):
+                pass
+
+    @Slot(str)
+    def _on_checkout_file_from_commit(self, commit_oid: str):
+        """Show dialog to select a file to checkout from a commit."""
+        if not self._repo:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        # Get list of files in the commit
+        try:
+            import pygit2 as _pygit2
+            commit = self._repo._repo.get(commit_oid)
+            if not commit:
+                return
+            tree = commit.peel(_pygit2.Tree)
+            files = []
+
+            def walk(t, prefix=""):
+                for entry in t:
+                    path = f"{prefix}/{entry.name}" if prefix else entry.name
+                    obj = self._repo._repo.get(entry.id)
+                    if obj.type == _pygit2.GIT_OBJECT_TREE:
+                        walk(obj, path)
+                    else:
+                        files.append(path)
+            walk(tree)
+            if not files:
+                return
+            file_path, ok = QInputDialog.getItem(
+                self, "Checkout File",
+                "Select file to checkout:",
+                sorted(files), 0, False,
+            )
+            if ok and file_path:
+                staging = StagingEngine(self._repo._repo)
+                staging.checkout_file_at_commit(file_path, commit_oid)
+                self._refresh_status()
+                self.statusBar().showMessage(
+                    f"Checked out {file_path} from {commit_oid[:8]}", 5000,
+                )
+        except Exception as e:
+            QMessageBox.warning(self, "Error", str(e))
+
+    @Slot(str)
+    def _on_export_zip(self, commit_oid: str):
+        """Export a commit as ZIP archive."""
+        if not self._repo:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export as ZIP", "", "ZIP Archives (*.zip)",
+        )
+        if path:
+            try:
+                self._repo.export_archive(commit_oid, path)
+                self.statusBar().showMessage(
+                    f"Exported archive to {path}", 5000,
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "Export Error", str(e))
+
+    @Slot(str)
+    def _on_tag_export_zip(self, tag_name: str):
+        """Export a tag as ZIP archive."""
+        if not self._repo:
+            return
+        try:
+            ref = self._repo._repo.references.get(f"refs/tags/{tag_name}")
+            if ref:
+                target = ref.peel(pygit2.Commit)
+                self._on_export_zip(str(target.id))
+        except Exception as e:
+            QMessageBox.warning(self, "Export Error", str(e))
+
+    # ── Sync (pull + push) ─────────────────────────────────────────────
+
+    @Slot()
+    def _on_sync(self):
+        """Pull then push in one operation."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+        from gitmgr.workers.sync_worker import SyncWorker
+
+        self._progress_widget.start("Syncing...")
+        worker = SyncWorker(self._repo_path, "origin")
+        worker.signals.finished.connect(self._on_sync_complete)
+        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.message.connect(
+            lambda msg: self._progress_widget.update_message(msg)
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_sync_complete(self, result: dict):
+        """Handle sync worker completion."""
+        self._progress_widget.stop()
+        if result.get("phase") == "complete":
+            self.statusBar().showMessage("Sync complete", 5000)
+        elif result.get("phase") == "pull":
+            merge_result = result.get("result", {}).get("merge", "unknown")
+            if merge_result == "conflicts":
+                self.statusBar().showMessage(
+                    "Sync stopped: conflicts during pull", 5000
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"Sync stopped during pull: {merge_result}", 5000
+                )
+        self._refresh_status()
+        self._refresh_history()
+        self._refresh_sidebar()
+        self._update_sync_indicators()
+
+    # ── Branch rename ────────────────────────────────────────────────
+
+    @Slot(str)
+    def _on_rename_branch(self, old_name: str):
+        """Show dialog to rename a branch."""
+        from PySide6.QtWidgets import QInputDialog
+
+        new_name, ok = QInputDialog.getText(
+            self, "Rename Branch",
+            f"New name for '{old_name}':",
+            text=old_name,
+        )
+        if ok and new_name and new_name != old_name:
+            try:
+                from gitmgr.core.branch_ops import BranchEngine
+                repo = pygit2.Repository(self._repo_path)
+                engine = BranchEngine(repo)
+                engine.rename_branch(old_name, new_name)
+                self._refresh_sidebar()
+                self.statusBar().showMessage(
+                    f"Renamed '{old_name}' to '{new_name}'", 5000
+                )
+            except Exception as e:
+                QMessageBox.warning(self, "Rename Failed", str(e))
+
+    # ── Drag-and-drop branch merge ───────────────────────────────────
+
+    @Slot(str, str)
+    def _on_merge_branch_drag(self, source: str, target: str):
+        """Handle drag-and-drop merge request from sidebar."""
+        reply = QMessageBox.question(
+            self,
+            "Merge Branch",
+            f"Merge '{source}' into '{target}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            # Checkout target first, then merge source
+            try:
+                self._on_checkout_branch(target)
+                self._on_merge_branch(source)
+            except Exception as e:
+                QMessageBox.warning(self, "Merge Failed", str(e))
 
     @Slot()
     def _on_about(self):

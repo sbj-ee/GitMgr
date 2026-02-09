@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import ReflogEntry
+from gitmgr.utils.constants import mono_font
 
 
 class ReflogView(QWidget):
@@ -57,9 +57,7 @@ class ReflogView(QWidget):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
 
-        font = QFont("Menlo", 11)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        font = mono_font()
         self._table.setFont(font)
 
         header_view = self._table.horizontalHeader()

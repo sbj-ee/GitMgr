@@ -1,7 +1,8 @@
 """Syntax highlighter for diff output in QTextEdit/QPlainTextEdit."""
 
-from PySide6.QtCore import QRegularExpression
-from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QFont, QSyntaxHighlighter, QTextCharFormat
+
+from gitmgr.utils.theme import get_theme_colors
 
 
 class DiffHighlighter(QSyntaxHighlighter):
@@ -9,25 +10,35 @@ class DiffHighlighter(QSyntaxHighlighter):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._rebuild_formats()
+
+    def _rebuild_formats(self):
+        """Build text formats from the current theme colors."""
+        colors = get_theme_colors()
 
         # Addition lines (green)
         self._added_fmt = QTextCharFormat()
-        self._added_fmt.setForeground(QColor("#22863a"))
-        self._added_fmt.setBackground(QColor("#f0fff4"))
+        self._added_fmt.setForeground(colors["hl_add_fg"])
+        self._added_fmt.setBackground(colors["hl_add_bg"])
 
         # Deletion lines (red)
         self._removed_fmt = QTextCharFormat()
-        self._removed_fmt.setForeground(QColor("#cb2431"))
-        self._removed_fmt.setBackground(QColor("#ffeef0"))
+        self._removed_fmt.setForeground(colors["hl_del_fg"])
+        self._removed_fmt.setBackground(colors["hl_del_bg"])
 
         # Hunk headers (blue)
         self._hunk_fmt = QTextCharFormat()
-        self._hunk_fmt.setForeground(QColor("#0366d6"))
+        self._hunk_fmt.setForeground(colors["hl_hunk_fg"])
         self._hunk_fmt.setFontWeight(QFont.Weight.Bold)
 
         # File headers (bold)
         self._header_fmt = QTextCharFormat()
         self._header_fmt.setFontWeight(QFont.Weight.Bold)
+
+    def refresh_theme(self):
+        """Rebuild formats after a theme change and re-highlight."""
+        self._rebuild_formats()
+        self.rehighlight()
 
     def highlightBlock(self, text: str):
         """Apply highlighting to a single line of text."""

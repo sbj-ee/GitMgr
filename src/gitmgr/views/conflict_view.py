@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -16,6 +15,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from gitmgr.utils.constants import mono_font as make_mono_font
 
 
 class ConflictView(QWidget):
@@ -105,9 +106,7 @@ class ConflictView(QWidget):
         # Three-pane editor: ours | result | theirs
         pane_splitter = QSplitter(Qt.Orientation.Horizontal)
 
-        mono_font = QFont("Menlo", 11)
-        mono_font.setStyleHint(QFont.StyleHint.Monospace)
-        mono_font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        mono_font = make_mono_font()
 
         # Ours pane
         ours_widget = QWidget()

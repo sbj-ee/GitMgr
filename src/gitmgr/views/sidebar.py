@@ -23,6 +23,32 @@ from gitmgr.delegates.sidebar_delegate import (
 )
 
 
+class _BranchDropTree(QTreeWidget):
+    """QTreeWidget that intercepts branch-on-branch drops for merge."""
+
+    merge_requested = Signal(str, str)  # source_branch, target_branch
+
+    def dropEvent(self, event):
+        source_item = self.currentItem()
+        target_item = self.itemAt(event.position().toPoint())
+        if source_item and target_item:
+            src_data = source_item.data(0, Qt.ItemDataRole.UserRole)
+            tgt_data = target_item.data(0, Qt.ItemDataRole.UserRole)
+            if (
+                src_data
+                and tgt_data
+                and src_data.startswith("branch:")
+                and tgt_data.startswith("branch:")
+            ):
+                src_branch = src_data[len("branch:"):]
+                tgt_branch = tgt_data[len("branch:"):]
+                if src_branch != tgt_branch:
+                    self.merge_requested.emit(src_branch, tgt_branch)
+                    event.ignore()
+                    return
+        event.ignore()  # Never actually rearrange tree items
+
+
 class Sidebar(QWidget):
     """Left sidebar showing repo structure: workspace, branches, tags, etc.
 
@@ -58,6 +84,10 @@ class Sidebar(QWidget):
     branch_compare_requested = Signal(str)
     pull_requests_clicked = Signal()
     delete_stale_branches_requested = Signal()
+    show_branch_in_history = Signal(str)  # branch name
+    tag_export_zip_requested = Signal(str)  # tag name
+    branch_rename_requested = Signal(str)  # branch name
+    branch_merge_drag_requested = Signal(str, str)  # source, target
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,22 +97,29 @@ class Sidebar(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self._tree = QTreeWidget()
+        self._tree = _BranchDropTree()
         self._tree.setHeaderHidden(True)
         self._tree.setIndentation(16)
         self._tree.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
+        self._tree.setDragEnabled(True)
+        self._tree.setAcceptDrops(True)
+        self._tree.setDragDropMode(
+            QAbstractItemView.DragDropMode.InternalMove
+        )
+        self._tree.setDefaultDropAction(Qt.DropAction.MoveAction)
         self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._on_context_menu)
         self._tree.itemClicked.connect(self._on_item_clicked)
         self._tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+        self._tree.merge_requested.connect(self.branch_merge_drag_requested)
 
         self._tree.setItemDelegate(SidebarBranchDelegate(self._tree))
         layout.addWidget(self._tree)
 
-        # Create top-level sections
-        self._workspace_item = QTreeWidgetItem(self._tree, ["WORKSPACE"])
+        # Create top-level sections with Unicode icons
+        self._workspace_item = QTreeWidgetItem(self._tree, ["\u25A0 WORKSPACE"])
         self._workspace_item.setFlags(
             self._workspace_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
@@ -100,7 +137,7 @@ class Sidebar(QWidget):
         self._pr_item = QTreeWidgetItem(self._workspace_item, ["Pull Requests"])
         self._pr_item.setData(0, Qt.ItemDataRole.UserRole, "pull_requests")
 
-        self._branches_item = QTreeWidgetItem(self._tree, ["BRANCHES"])
+        self._branches_item = QTreeWidgetItem(self._tree, ["\u2387 BRANCHES"])
         self._branches_item.setFlags(
             self._branches_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
@@ -109,25 +146,25 @@ class Sidebar(QWidget):
         self._local_item = QTreeWidgetItem(self._branches_item, ["Local"])
         self._remote_branches_item = QTreeWidgetItem(self._branches_item, ["Remote"])
 
-        self._tags_item = QTreeWidgetItem(self._tree, ["TAGS"])
+        self._tags_item = QTreeWidgetItem(self._tree, ["\u2691 TAGS"])
         self._tags_item.setFlags(
             self._tags_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._tags_item.setFont(0, font)
 
-        self._stashes_item = QTreeWidgetItem(self._tree, ["STASHES"])
+        self._stashes_item = QTreeWidgetItem(self._tree, ["\u2630 STASHES"])
         self._stashes_item.setFlags(
             self._stashes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._stashes_item.setFont(0, font)
 
-        self._remotes_item = QTreeWidgetItem(self._tree, ["REMOTES"])
+        self._remotes_item = QTreeWidgetItem(self._tree, ["\u2601 REMOTES"])
         self._remotes_item.setFlags(
             self._remotes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._remotes_item.setFont(0, font)
 
-        self._submodules_item = QTreeWidgetItem(self._tree, ["SUBMODULES"])
+        self._submodules_item = QTreeWidgetItem(self._tree, ["\u2B22 SUBMODULES"])
         self._submodules_item.setFlags(
             self._submodules_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
@@ -330,7 +367,15 @@ class Sidebar(QWidget):
             compare_action.triggered.connect(
                 lambda: self.branch_compare_requested.emit(branch_name)
             )
+            show_history_action = menu.addAction(f"Show in History")
+            show_history_action.triggered.connect(
+                lambda: self.show_branch_in_history.emit(branch_name)
+            )
             menu.addSeparator()
+            rename_action = menu.addAction(f"Rename '{branch_name}'...")
+            rename_action.triggered.connect(
+                lambda: self.branch_rename_requested.emit(branch_name)
+            )
             delete_action = menu.addAction(f"Delete '{branch_name}'")
             delete_action.triggered.connect(
                 lambda: self.branch_delete_requested.emit(branch_name)
@@ -341,6 +386,11 @@ class Sidebar(QWidget):
             delete_action = menu.addAction(f"Delete Tag '{tag_name}'")
             delete_action.triggered.connect(
                 lambda: self.tag_delete_requested.emit(tag_name)
+            )
+            menu.addSeparator()
+            export_zip_action = menu.addAction("Export as ZIP...")
+            export_zip_action.triggered.connect(
+                lambda: self.tag_export_zip_requested.emit(tag_name)
             )
 
         elif data.startswith("stash:"):

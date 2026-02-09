@@ -290,3 +290,23 @@ class StaleBranchInfo:
     last_commit_date: datetime.datetime
     is_merged: bool
     days_stale: int
+
+
+@dataclass(frozen=True)
+class WorktreeInfo:
+    """Information about a Git worktree."""
+    path: str
+    branch: str
+    head_oid: str
+    is_bare: bool = False
+    is_locked: bool = False
+
+
+@dataclass(frozen=True)
+class SnapshotInfo:
+    """Information about an auto-snapshot."""
+    ref_name: str
+    timestamp: datetime.datetime
+    operation: str
+    message: str
+    commit_oid: str

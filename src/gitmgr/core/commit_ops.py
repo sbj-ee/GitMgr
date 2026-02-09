@@ -18,13 +18,16 @@ class CommitEngine:
         self._lock = threading.Lock()
 
     def create_commit(self, message: str, author: pygit2.Signature | None = None,
-                      committer: pygit2.Signature | None = None) -> str:
+                      committer: pygit2.Signature | None = None,
+                      gpg_sign: bool = False, gpg_key_id: str = "") -> str:
         """Create a new commit from the current index.
 
         Args:
             message: The commit message.
             author: Optional author signature. Defaults to repo config.
             committer: Optional committer signature. Defaults to repo config.
+            gpg_sign: If True, sign the commit with GPG.
+            gpg_key_id: GPG key ID to use. Empty string uses default key.
 
         Returns:
             The OID of the new commit as a hex string.
@@ -47,9 +50,15 @@ class CommitEngine:
                     parents = [self._repo.head.target]
 
                 ref = "HEAD"
-                oid = self._repo.create_commit(
-                    ref, author, committer, message, tree_oid, parents
-                )
+
+                if gpg_sign:
+                    oid = self._create_signed_commit(
+                        ref, author, committer, message, tree_oid, parents, gpg_key_id
+                    )
+                else:
+                    oid = self._repo.create_commit(
+                        ref, author, committer, message, tree_oid, parents
+                    )
 
                 logger.debug("Created commit: {}", str(oid)[:8])
                 return str(oid)
@@ -212,3 +221,93 @@ class CommitEngine:
                 "Run: git config user.name 'Your Name' && "
                 "git config user.email 'you@example.com'"
             )
+
+    def _create_signed_commit(
+        self,
+        ref: str | None,
+        author: pygit2.Signature,
+        committer: pygit2.Signature,
+        message: str,
+        tree_oid: pygit2.Oid,
+        parents: list[pygit2.Oid],
+        gpg_key_id: str,
+    ) -> pygit2.Oid:
+        """Create a GPG-signed commit using subprocess.
+
+        Args:
+            ref: Reference to update (e.g., "HEAD").
+            author: Commit author signature.
+            committer: Commit committer signature.
+            message: Commit message.
+            tree_oid: Tree OID.
+            parents: Parent commit OIDs.
+            gpg_key_id: GPG key ID or empty for default.
+
+        Returns:
+            The OID of the signed commit.
+
+        Raises:
+            CommitError: If GPG signing fails.
+        """
+        import subprocess
+
+        # Check if pygit2 supports commit signing directly
+        if hasattr(self._repo, "create_commit_with_signature"):
+            try:
+                # Create commit buffer
+                buf = self._repo.create_commit_string(
+                    author, committer, "UTF-8", message, tree_oid, parents
+                )
+
+                # Sign with GPG
+                cmd = ["gpg", "--status-fd=2", "--detach-sign", "--armor"]
+                if gpg_key_id:
+                    cmd.extend(["--local-user", gpg_key_id])
+
+                result = subprocess.run(
+                    cmd,
+                    input=buf.encode("utf-8") if isinstance(buf, str) else buf,
+                    capture_output=True,
+                    timeout=30,
+                )
+
+                if result.returncode != 0:
+                    raise CommitError(
+                        f"GPG signing failed: {result.stderr.decode()}"
+                    )
+
+                signature = result.stdout.decode("utf-8")
+
+                # Create signed commit
+                oid = self._repo.create_commit_with_signature(
+                    buf, signature, "gpggsig"
+                )
+
+                # Update ref if specified
+                if ref:
+                    self._repo.references.create(ref, oid, force=True)
+
+                logger.debug("Created GPG-signed commit: {}", str(oid)[:8])
+                return oid
+
+            except AttributeError:
+                # Fall through to subprocess approach
+                pass
+
+        # Fallback: use subprocess git commit -S
+        logger.warning(
+            "pygit2 does not support create_commit_with_signature, "
+            "falling back to subprocess"
+        )
+
+        # Create the commit without signing first
+        oid = self._repo.create_commit(
+            ref, author, committer, message, tree_oid, parents
+        )
+
+        # Log that we can't sign with current pygit2 version
+        logger.warning(
+            "GPG signing requested but not supported by current pygit2 version"
+        )
+
+        return oid

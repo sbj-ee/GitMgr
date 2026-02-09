@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from gitmgr.core.datatypes import TreeEntry
 from gitmgr.core.repository import GitRepository
+from gitmgr.utils.constants import mono_font
 
 
 class RevisionBrowserView(QWidget):
@@ -67,9 +68,7 @@ class RevisionBrowserView(QWidget):
 
         self._content_edit = QPlainTextEdit()
         self._content_edit.setReadOnly(True)
-        font = QFont("Menlo", 11)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        font = mono_font()
         self._content_edit.setFont(font)
         right_layout.addWidget(self._content_edit)
 

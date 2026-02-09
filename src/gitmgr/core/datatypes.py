@@ -190,6 +190,8 @@ class GraphNode:
     incoming_lanes: tuple[int, ...] = ()  # active lane columns entering from above
     outgoing_lanes: tuple[int, ...] = ()  # active lane columns leaving below
     ref_labels: list[RefLabel] = field(default_factory=list)
+    color_index: int = 0  # stable color for this commit's branch chain
+    lane_color_map: dict[int, int] = field(default_factory=dict)  # col -> color_index
 
 
 @dataclass(frozen=True)

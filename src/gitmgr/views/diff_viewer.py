@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import difflib
+import html
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QTextCharFormat
 from PySide6.QtWidgets import (
     QCheckBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -15,15 +19,107 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo
+from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
 from gitmgr.syntax.diff_highlighter import DiffHighlighter
 
+
+# ── Word-level diff highlighting ─────────────────────────────────────
+
+def _pair_changed_lines(lines: list[DiffLineInfo]) -> list:
+    """Group hunk lines into (context, deletions, additions) runs.
+
+    Returns a list of tuples:
+        ("context", [line, ...])
+        ("change", [del_lines], [add_lines])
+    """
+    result = []
+    i = 0
+    while i < len(lines):
+        origin = lines[i].origin
+        if origin == " ":
+            ctx = []
+            while i < len(lines) and lines[i].origin == " ":
+                ctx.append(lines[i])
+                i += 1
+            result.append(("context", ctx))
+        elif origin in (">", "<"):
+            result.append(("context", [lines[i]]))
+            i += 1
+        elif origin == "-":
+            dels = []
+            while i < len(lines) and lines[i].origin == "-":
+                dels.append(lines[i])
+                i += 1
+            adds = []
+            while i < len(lines) and lines[i].origin == "+":
+                adds.append(lines[i])
+                i += 1
+            result.append(("change", dels, adds))
+        elif origin == "+":
+            adds = []
+            while i < len(lines) and lines[i].origin == "+":
+                adds.append(lines[i])
+                i += 1
+            result.append(("change", [], adds))
+        else:
+            i += 1
+    return result
+
+
+def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
+    """Compare two lines and return HTML with word-level highlighting.
+
+    Returns (old_html, new_html) with <span> tags around changed segments.
+    """
+    old_escaped = html.escape(old_text)
+    new_escaped = html.escape(new_text)
+
+    sm = difflib.SequenceMatcher(None, old_text, new_text)
+    old_parts = []
+    new_parts = []
+
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        old_seg = html.escape(old_text[i1:i2])
+        new_seg = html.escape(new_text[j1:j2])
+
+        if tag == "equal":
+            old_parts.append(old_seg)
+            new_parts.append(new_seg)
+        elif tag == "replace":
+            old_parts.append(
+                f"<span style='background-color:#ffc0c0;'>{old_seg}</span>"
+            )
+            new_parts.append(
+                f"<span style='background-color:#a0f0a0;'>{new_seg}</span>"
+            )
+        elif tag == "delete":
+            old_parts.append(
+                f"<span style='background-color:#ffc0c0;'>{old_seg}</span>"
+            )
+        elif tag == "insert":
+            new_parts.append(
+                f"<span style='background-color:#a0f0a0;'>{new_seg}</span>"
+            )
+
+    return "".join(old_parts), "".join(new_parts)
+
+
+def _mono_font() -> QFont:
+    """Create the standard monospace font for diff lines."""
+    font = QFont("Menlo", 12)
+    font.setStyleHint(QFont.StyleHint.Monospace)
+    font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+    return font
+
+
+# ── Unified Hunk Widget ─────────────────────────────────────────────
 
 class HunkWidget(QWidget):
     """Displays a single diff hunk with stage/unstage controls.
 
     Supports both hunk-level (stage all lines) and line-level
-    (stage selected lines) operations.
+    (stage selected lines) operations. Includes word-level highlighting
+    for paired -/+ lines.
     """
 
     action_clicked = Signal(int)  # hunk_index (stage/unstage entire hunk)
@@ -69,33 +165,93 @@ class HunkWidget(QWidget):
 
         layout.addLayout(header)
 
-        # Hunk lines with checkboxes on changed lines
-        mono_font = QFont("Menlo", 12)
-        mono_font.setStyleHint(QFont.StyleHint.Monospace)
-        mono_font.setFamilies(["Menlo", "Consolas", "DejaVu Sans Mono"])
+        # Render lines with word-level highlighting
+        font = _mono_font()
+        groups = _pair_changed_lines(hunk.lines)
 
-        for i, line in enumerate(hunk.lines):
-            origin = line.origin
-            content = line.content.rstrip("\n")
+        # Build a line_index lookup for original positions
+        line_map = {id(line): i for i, line in enumerate(hunk.lines)}
 
-            if origin in (">", "<"):
-                row = self._make_context_row(
-                    "\\ No newline at end of file", mono_font
-                )
-                layout.addWidget(row)
-                continue
+        for group in groups:
+            if group[0] == "context":
+                for line in group[1]:
+                    content = line.content.rstrip("\n")
+                    if line.origin in (">", "<"):
+                        row = self._make_context_row(
+                            "\\ No newline at end of file", font
+                        )
+                    else:
+                        row = self._make_context_row(f" {content}", font)
+                    layout.addWidget(row)
+            else:  # "change"
+                dels = group[1]
+                adds = group[2]
+                # Pair deletions and additions for word-level diff
+                max_len = max(len(dels), len(adds))
+                for j in range(max_len):
+                    if j < len(dels) and j < len(adds):
+                        # Paired lines — compute word diff
+                        del_content = dels[j].content.rstrip("\n")
+                        add_content = adds[j].content.rstrip("\n")
+                        old_html, new_html = _compute_word_diff(
+                            del_content, add_content
+                        )
+                        del_idx = line_map[id(dels[j])]
+                        add_idx = line_map[id(adds[j])]
+                        row_del = self._make_highlighted_row(
+                            del_idx, "-", old_html, font, is_del=True
+                        )
+                        layout.addWidget(row_del)
+                        row_add = self._make_highlighted_row(
+                            add_idx, "+", new_html, font, is_del=False
+                        )
+                        layout.addWidget(row_add)
+                    elif j < len(dels):
+                        del_idx = line_map[id(dels[j])]
+                        content = dels[j].content.rstrip("\n")
+                        row, _ = self._make_selectable_row(
+                            del_idx, "-", content, font
+                        )
+                        layout.addWidget(row)
+                    else:
+                        add_idx = line_map[id(adds[j])]
+                        content = adds[j].content.rstrip("\n")
+                        row, _ = self._make_selectable_row(
+                            add_idx, "+", content, font
+                        )
+                        layout.addWidget(row)
 
-            if origin not in ("+", "-", " "):
-                continue
+    def _make_highlighted_row(
+        self, line_idx: int, origin: str, content_html: str,
+        font: QFont, is_del: bool,
+    ) -> QWidget:
+        """Create a row with word-level highlighted HTML content."""
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(0)
 
-            if origin in ("+", "-"):
-                row, cb = self._make_selectable_row(
-                    i, origin, content, mono_font
-                )
-                layout.addWidget(row)
-            else:
-                row = self._make_context_row(f" {content}", mono_font)
-                layout.addWidget(row)
+        cb = QCheckBox()
+        cb.setFixedWidth(20)
+        cb.toggled.connect(self._update_lines_button)
+        row_layout.addWidget(cb)
+
+        label = QLabel(f"{origin}{content_html}")
+        label.setFont(font)
+        label.setTextFormat(Qt.TextFormat.RichText)
+
+        if is_del:
+            label.setStyleSheet(
+                "background-color: #ffebe9; color: #24292e; padding: 0 4px;"
+            )
+        else:
+            label.setStyleSheet(
+                "background-color: #e6ffec; color: #24292e; padding: 0 4px;"
+            )
+
+        row_layout.addWidget(label, stretch=1)
+        self._line_checkboxes.append((line_idx, cb))
+        return row
 
     def _make_selectable_row(
         self, line_idx: int, origin: str, content: str, font: QFont
@@ -159,6 +315,141 @@ class HunkWidget(QWidget):
             self.lines_action_clicked.emit(self._hunk_index, selected)
 
 
+# ── Split (Side-by-Side) Hunk Widget ────────────────────────────────
+
+class SplitHunkWidget(QWidget):
+    """Displays a diff hunk in side-by-side (split) view.
+
+    Left column shows old lines, right column shows new lines.
+    Only supports hunk-level stage/unstage (no line-level checkboxes).
+    """
+
+    action_clicked = Signal(int)
+
+    def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool, parent=None):
+        super().__init__(parent)
+        self._hunk_index = hunk_index
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Header
+        header = QHBoxLayout()
+        header.setContentsMargins(4, 2, 4, 2)
+        header_label = QLabel(hunk.header.strip())
+        header_label.setStyleSheet(
+            "color: #0366d6; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
+        )
+        header.addWidget(header_label)
+        header.addStretch()
+
+        action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
+        btn = QPushButton(action_text)
+        btn.setFixedHeight(22)
+        btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
+        header.addWidget(btn)
+        outer.addLayout(header)
+
+        # Side-by-side content
+        split = QHBoxLayout()
+        split.setContentsMargins(0, 0, 0, 0)
+        split.setSpacing(0)
+
+        left_panel = QVBoxLayout()
+        left_panel.setContentsMargins(0, 0, 0, 0)
+        left_panel.setSpacing(0)
+
+        # Vertical separator
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.VLine)
+        divider.setStyleSheet("color: #d0d7de;")
+        divider.setFixedWidth(1)
+
+        right_panel = QVBoxLayout()
+        right_panel.setContentsMargins(0, 0, 0, 0)
+        right_panel.setSpacing(0)
+
+        font = _mono_font()
+        groups = _pair_changed_lines(hunk.lines)
+
+        for group in groups:
+            if group[0] == "context":
+                for line in group[1]:
+                    content = line.content.rstrip("\n")
+                    if line.origin in (">", "<"):
+                        text = "\\ No newline at end of file"
+                    else:
+                        text = f" {content}"
+                    left_panel.addWidget(self._make_label(text, font, "context"))
+                    right_panel.addWidget(self._make_label(text, font, "context"))
+            else:
+                dels = group[1]
+                adds = group[2]
+                max_len = max(len(dels), len(adds))
+                for j in range(max_len):
+                    if j < len(dels) and j < len(adds):
+                        del_content = dels[j].content.rstrip("\n")
+                        add_content = adds[j].content.rstrip("\n")
+                        old_html, new_html = _compute_word_diff(
+                            del_content, add_content
+                        )
+                        left_panel.addWidget(
+                            self._make_label(f"-{old_html}", font, "del", rich=True)
+                        )
+                        right_panel.addWidget(
+                            self._make_label(f"+{new_html}", font, "add", rich=True)
+                        )
+                    elif j < len(dels):
+                        content = dels[j].content.rstrip("\n")
+                        left_panel.addWidget(
+                            self._make_label(f"-{html.escape(content)}", font, "del")
+                        )
+                        right_panel.addWidget(self._make_label("", font, "blank"))
+                    else:
+                        content = adds[j].content.rstrip("\n")
+                        left_panel.addWidget(self._make_label("", font, "blank"))
+                        right_panel.addWidget(
+                            self._make_label(f"+{html.escape(content)}", font, "add")
+                        )
+
+        left_panel.addStretch()
+        right_panel.addStretch()
+
+        left_w = QWidget()
+        left_w.setLayout(left_panel)
+        right_w = QWidget()
+        right_w.setLayout(right_panel)
+
+        split.addWidget(left_w, stretch=1)
+        split.addWidget(divider)
+        split.addWidget(right_w, stretch=1)
+        outer.addLayout(split)
+
+    def _make_label(
+        self, text: str, font: QFont, kind: str, rich: bool = False,
+    ) -> QLabel:
+        """Create a styled label for a split-view line."""
+        label = QLabel(text)
+        label.setFont(font)
+        if rich:
+            label.setTextFormat(Qt.TextFormat.RichText)
+        else:
+            label.setTextFormat(Qt.TextFormat.PlainText)
+
+        styles = {
+            "del": "background-color: #ffebe9; color: #24292e; padding: 0 4px;",
+            "add": "background-color: #e6ffec; color: #24292e; padding: 0 4px;",
+            "context": "color: #6a737d; padding: 0 4px;",
+            "blank": "background-color: #f6f8fa; padding: 0 4px;",
+        }
+        label.setStyleSheet(styles.get(kind, "padding: 0 4px;"))
+        return label
+
+
+# ── Main Diff Viewer ─────────────────────────────────────────────────
+
 class DiffViewer(QWidget):
     """Displays file diffs with per-hunk and per-line stage/unstage controls.
 
@@ -178,23 +469,28 @@ class DiffViewer(QWidget):
         super().__init__(parent)
         self._current_diff: DiffFileInfo | None = None
         self._is_staged_view = False
-        self._hunk_widgets: list[HunkWidget] = []
+        self._hunk_widgets: list[QWidget] = []
         self._current_hunk_idx: int = -1
+        self._split_mode: bool = False
         self._setup_ui()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # Header with file path
+        # Header with file path and mode toggle
         header = QHBoxLayout()
         self._path_label = QLabel("")
         self._path_label.setStyleSheet("font-weight: bold; padding: 4px;")
         header.addWidget(self._path_label)
         header.addStretch()
 
-        self._mode_label = QLabel("Unified")
-        header.addWidget(self._mode_label)
+        self._mode_btn = QPushButton("Split")
+        self._mode_btn.setFixedHeight(22)
+        self._mode_btn.setFixedWidth(60)
+        self._mode_btn.setStyleSheet("font-size: 11px;")
+        self._mode_btn.clicked.connect(self._toggle_split_mode)
+        header.addWidget(self._mode_btn)
         layout.addLayout(header)
 
         # Navigation bar
@@ -246,6 +542,13 @@ class DiffViewer(QWidget):
         self._message_label.hide()
         layout.addWidget(self._message_label)
 
+    def _toggle_split_mode(self):
+        """Toggle between unified and split diff view."""
+        self._split_mode = not self._split_mode
+        self._mode_btn.setText("Unified" if self._split_mode else "Split")
+        if self._current_diff:
+            self.display_diff(self._current_diff, self._is_staged_view)
+
     def display_diff(self, diff: DiffFileInfo, is_staged: bool = False):
         """Display a file diff with per-hunk controls."""
         self._current_diff = diff
@@ -269,17 +572,29 @@ class DiffViewer(QWidget):
         self._scroll.show()
 
         for i, hunk in enumerate(diff.hunks):
-            widget = HunkWidget(hunk, i, is_staged)
-            if is_staged:
-                widget.action_clicked.connect(self.unstage_hunk_requested.emit)
-                widget.lines_action_clicked.connect(
-                    self.unstage_lines_requested.emit
+            if self._split_mode:
+                widget = SplitHunkWidget(hunk, i, is_staged)
+                widget.action_clicked.connect(
+                    self.unstage_hunk_requested.emit if is_staged
+                    else self.stage_hunk_requested.emit
                 )
             else:
-                widget.action_clicked.connect(self.stage_hunk_requested.emit)
-                widget.lines_action_clicked.connect(
-                    self.stage_lines_requested.emit
-                )
+                widget = HunkWidget(hunk, i, is_staged)
+                if is_staged:
+                    widget.action_clicked.connect(
+                        self.unstage_hunk_requested.emit
+                    )
+                    widget.lines_action_clicked.connect(
+                        self.unstage_lines_requested.emit
+                    )
+                else:
+                    widget.action_clicked.connect(
+                        self.stage_hunk_requested.emit
+                    )
+                    widget.lines_action_clicked.connect(
+                        self.stage_lines_requested.emit
+                    )
+
             # Insert before the stretch
             self._hunk_layout.insertWidget(
                 self._hunk_layout.count() - 1, widget

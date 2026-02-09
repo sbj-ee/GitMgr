@@ -111,24 +111,31 @@ class GraphMessageDelegate(QStyledItemDelegate):
 
         # ── Graph drawing ────────────────────────────────────────────
 
+        # Helper to get stable lane color from lane_color_map
+        lcm = node.lane_color_map
+
+        def _lane_color(col: int) -> QColor:
+            ci = lcm.get(col, col)
+            return LANE_COLORS[ci % len(LANE_COLORS)]
+
         # 1. Through-lines: lanes continuing straight through this row
         through = (incoming & outgoing) - {node.column}
         for col in through:
-            color = LANE_COLORS[col % len(LANE_COLORS)]
+            color = _lane_color(col)
             painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x = self._lane_x(left, col)
             painter.drawLine(QPointF(x, top_y), QPointF(x, bot_y))
 
         # 2. Incoming line to this node from above
         if node.column in incoming:
-            color = LANE_COLORS[node.column % len(LANE_COLORS)]
+            color = _lane_color(node.column)
             painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x = self._lane_x(left, node.column)
             painter.drawLine(QPointF(x, top_y), QPointF(x, mid_y))
 
         # 3. Outgoing lines from node to parent lanes
         for pcol in node.parent_columns:
-            color = LANE_COLORS[pcol % len(LANE_COLORS)]
+            color = _lane_color(pcol)
             painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             x_node = self._lane_x(left, node.column)
             x_parent = self._lane_x(left, pcol)
@@ -144,7 +151,7 @@ class GraphMessageDelegate(QStyledItemDelegate):
         # 4. Incoming merge curves (lanes converging into this node)
         for col in incoming - {node.column}:
             if col not in outgoing and col not in through:
-                color = LANE_COLORS[col % len(LANE_COLORS)]
+                color = _lane_color(col)
                 painter.setPen(QPen(color, LINE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 x_from = self._lane_x(left, col)
                 x_to = self._lane_x(left, node.column)
@@ -156,7 +163,7 @@ class GraphMessageDelegate(QStyledItemDelegate):
 
         # 5. Node circle (ring: white center, colored border)
         node_x = self._lane_x(left, node.column)
-        color = LANE_COLORS[node.column % len(LANE_COLORS)]
+        color = LANE_COLORS[node.color_index % len(LANE_COLORS)]
         painter.setPen(QPen(color, 2.5))
         painter.setBrush(QColor(255, 255, 255))
         painter.drawEllipse(QPointF(node_x, mid_y), NODE_RADIUS, NODE_RADIUS)

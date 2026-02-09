@@ -45,6 +45,9 @@ class GraphBuilder:
 
         # active_lanes[i] = OID that lane i is waiting for, or None if free
         active_lanes: list[str | None] = []
+        # lane_colors[i] = color index assigned to lane i
+        lane_colors: dict[int, int] = {}
+        next_color = 0
         nodes: list[GraphNode] = []
 
         for commit in commits:
@@ -59,14 +62,20 @@ class GraphBuilder:
             col = self._find_lane(active_lanes, oid)
             if col == -1:
                 col = self._allocate_lane_near(active_lanes, 0)
+                # New lane — assign a new color
+                lane_colors[col] = next_color
+                next_color += 1
+
             active_lanes[col] = None  # This commit is now placed
+            color_index = lane_colors.get(col, 0)
 
             # Determine parent columns
             parent_columns = []
             for i, parent_oid in enumerate(commit.parent_oids):
                 if i == 0:
-                    # First parent: continues in the same lane
+                    # First parent: continues in the same lane, inherits color
                     active_lanes[col] = parent_oid
+                    lane_colors[col] = color_index
                     parent_columns.append(col)
                 else:
                     # Merge parent: find existing lane or allocate near node
@@ -74,16 +83,29 @@ class GraphBuilder:
                     if pcol == -1:
                         pcol = self._allocate_lane_near(active_lanes, col)
                         active_lanes[pcol] = parent_oid
+                        # New lane for merge parent — assign new color
+                        lane_colors[pcol] = next_color
+                        next_color += 1
                     parent_columns.append(pcol)
 
             # If this commit has no parents and its lane is empty, free it
             if not commit.parent_oids:
                 active_lanes[col] = None
+                lane_colors.pop(col, None)
 
             # Snapshot outgoing lanes (active after processing this commit)
             outgoing = tuple(
                 i for i, v in enumerate(active_lanes) if v is not None
             )
+
+            # Build lane_color_map for all active lanes at this row
+            lcm = {
+                i: lane_colors[i]
+                for i in range(len(active_lanes))
+                if active_lanes[i] is not None and i in lane_colors
+            }
+            # Include the node's own column
+            lcm[col] = color_index
 
             labels = ref_map.get(oid, []) if ref_map else []
 
@@ -95,12 +117,17 @@ class GraphBuilder:
                     incoming_lanes=incoming,
                     outgoing_lanes=outgoing,
                     ref_labels=labels,
+                    color_index=color_index,
+                    lane_color_map=lcm,
                 )
             )
 
             # Compact: only remove trailing None entries to keep lane pool tight
             while active_lanes and active_lanes[-1] is None:
                 active_lanes.pop()
+                # Clean up color entries for removed lanes
+                removed_idx = len(active_lanes)
+                lane_colors.pop(removed_idx, None)
 
         return nodes
 

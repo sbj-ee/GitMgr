@@ -7,6 +7,7 @@ QMainWindow {
 QMenuBar {
     background-color: #f6f8fa;
     border-bottom: 1px solid #d0d7de;
+    color: #24292e;
 }
 
 QMenuBar::item:selected {
@@ -17,6 +18,7 @@ QMenuBar::item:selected {
 QMenu {
     background-color: #ffffff;
     border: 1px solid #d0d7de;
+    color: #24292e;
 }
 
 QMenu::item:selected {
@@ -24,11 +26,38 @@ QMenu::item:selected {
     color: white;
 }
 
+QMenu::separator {
+    height: 1px;
+    background-color: #d0d7de;
+}
+
 QToolBar {
     background-color: #f6f8fa;
     border-bottom: 1px solid #d0d7de;
     spacing: 4px;
     padding: 2px;
+    color: #24292e;
+}
+
+QToolButton {
+    background-color: #f6f8fa;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: #24292e;
+}
+
+QToolButton:hover {
+    background-color: #e1e4e8;
+    border-color: #d0d7de;
+}
+
+QToolButton:pressed {
+    background-color: #d0d7de;
+}
+
+QToolButton:disabled {
+    color: #8b949e;
 }
 
 QStatusBar {
@@ -220,4 +249,16 @@ QProgressBar {
 QProgressBar::chunk {
     background-color: #0366d6;
     border-radius: 3px;
+}
+
+/* Dialog */
+QDialog {
+    background-color: #ffffff;
+    color: #24292e;
+}
+
+/* Message Box */
+QMessageBox {
+    background-color: #ffffff;
+    color: #24292e;
 }

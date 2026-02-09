@@ -36,6 +36,28 @@ QToolBar {
     border-bottom: 1px solid #3c3c3c;
     spacing: 4px;
     padding: 2px;
+    color: #cccccc;
+}
+
+QToolButton {
+    background-color: #252526;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: #cccccc;
+}
+
+QToolButton:hover {
+    background-color: #3c3c3c;
+    border-color: #505050;
+}
+
+QToolButton:pressed {
+    background-color: #505050;
+}
+
+QToolButton:disabled {
+    color: #5a5a5a;
 }
 
 QStatusBar {

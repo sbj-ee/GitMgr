@@ -75,6 +75,11 @@ class MainWindow(QMainWindow):
         self._refresh_timer.setInterval(STATUS_DEBOUNCE_MS)
         self._refresh_timer.timeout.connect(self._refresh_status)
 
+        # Auto-fetch timer (every 5 minutes)
+        self._auto_fetch_timer = QTimer(self)
+        self._auto_fetch_timer.setInterval(5 * 60 * 1000)
+        self._auto_fetch_timer.timeout.connect(self._auto_fetch)
+
         self._setup_ui()
         self._setup_menus()
         self._setup_toolbar()
@@ -334,6 +339,9 @@ class MainWindow(QMainWindow):
         self._branch_label = QLabel("No repository")
         status.addWidget(self._branch_label)
 
+        self._push_pull_label = QLabel("")
+        status.addPermanentWidget(self._push_pull_label)
+
         self._sync_label = QLabel("")
         status.addPermanentWidget(self._sync_label)
 
@@ -480,6 +488,8 @@ class MainWindow(QMainWindow):
         self._refresh_status()
         self._refresh_history()
         self._refresh_sidebar()
+        self._update_sync_indicators()
+        self._auto_fetch_timer.start()
         logger.info("Opened repository: {}", path)
 
     def _update_window_for_repo(self):
@@ -1187,6 +1197,68 @@ class MainWindow(QMainWindow):
             f"Fetched {received} object(s) from {result['remote']}", 5000
         )
         self._refresh_sidebar()
+        self._update_sync_indicators()
+
+    @Slot()
+    def _auto_fetch(self):
+        """Silent background fetch (no progress dialog)."""
+        if not self._repo_path:
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        worker = FetchWorker(self._repo_path)
+        worker.signals.finished.connect(self._on_auto_fetch_done)
+        worker.signals.error.connect(
+            lambda msg, tb: logger.debug("Auto-fetch failed: {}", msg)
+        )
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_auto_fetch_done(self, result: dict):
+        """Handle silent auto-fetch completion."""
+        self._repo = GitRepository(self._repo_path)
+        self._refresh_sidebar()
+        self._update_sync_indicators()
+        logger.debug(
+            "Auto-fetch: {} object(s) from {}",
+            result.get("received_objects", 0),
+            result.get("remote", "?"),
+        )
+
+    def _update_sync_indicators(self):
+        """Update the push/pull sync indicator in the status bar."""
+        if not self._repo:
+            self._push_pull_label.setText("")
+            return
+
+        try:
+            branches = self._repo.list_branches(include_remote=False)
+            head = next((b for b in branches if b.is_head), None)
+            if not head or not head.upstream:
+                self._push_pull_label.setText("")
+                return
+
+            parts = []
+            if head.ahead:
+                parts.append(f"<span style='color:#28a745;'>↑{head.ahead}</span>")
+            if head.behind:
+                parts.append(f"<span style='color:#d73a49;'>↓{head.behind}</span>")
+            if parts:
+                self._push_pull_label.setText(" ".join(parts))
+                self._push_pull_label.setTextFormat(
+                    Qt.TextFormat.RichText
+                )
+            else:
+                self._push_pull_label.setText(
+                    "<span style='color:#6a737d;'>↑0 ↓0</span>"
+                )
+                self._push_pull_label.setTextFormat(
+                    Qt.TextFormat.RichText
+                )
+        except Exception as exc:
+            logger.debug("Sync indicator update failed: {}", exc)
+            self._push_pull_label.setText("")
 
     @Slot()
     def _on_push(self):
@@ -1215,6 +1287,7 @@ class MainWindow(QMainWindow):
             f"Pushed to {result['remote']}", 5000
         )
         self._refresh_sidebar()
+        self._update_sync_indicators()
 
     @Slot()
     def _on_pull(self):
@@ -1246,6 +1319,7 @@ class MainWindow(QMainWindow):
         self._refresh_status()
         self._refresh_history()
         self._refresh_sidebar()
+        self._update_sync_indicators()
 
     # ── Staging operations ───────────────────────────────────────────
 

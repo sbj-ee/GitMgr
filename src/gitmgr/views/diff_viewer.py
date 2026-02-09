@@ -178,13 +178,15 @@ class DiffViewer(QWidget):
         super().__init__(parent)
         self._current_diff: DiffFileInfo | None = None
         self._is_staged_view = False
+        self._hunk_widgets: list[HunkWidget] = []
+        self._current_hunk_idx: int = -1
         self._setup_ui()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # Header
+        # Header with file path
         header = QHBoxLayout()
         self._path_label = QLabel("")
         self._path_label.setStyleSheet("font-weight: bold; padding: 4px;")
@@ -194,6 +196,33 @@ class DiffViewer(QWidget):
         self._mode_label = QLabel("Unified")
         header.addWidget(self._mode_label)
         layout.addLayout(header)
+
+        # Navigation bar
+        nav = QHBoxLayout()
+        nav.setContentsMargins(4, 0, 4, 0)
+
+        self._hunk_label = QLabel("")
+        self._hunk_label.setStyleSheet("color: #6a737d; font-size: 11px;")
+        nav.addWidget(self._hunk_label)
+        nav.addStretch()
+
+        self._prev_btn = QPushButton("\u25b2 Prev")
+        self._prev_btn.setFixedHeight(22)
+        self._prev_btn.setFixedWidth(70)
+        self._prev_btn.setStyleSheet("font-size: 11px;")
+        self._prev_btn.clicked.connect(self._on_prev_hunk)
+        self._prev_btn.setEnabled(False)
+        nav.addWidget(self._prev_btn)
+
+        self._next_btn = QPushButton("\u25bc Next")
+        self._next_btn.setFixedHeight(22)
+        self._next_btn.setFixedWidth(70)
+        self._next_btn.setStyleSheet("font-size: 11px;")
+        self._next_btn.clicked.connect(self._on_next_hunk)
+        self._next_btn.setEnabled(False)
+        nav.addWidget(self._next_btn)
+
+        layout.addLayout(nav)
 
         # Scrollable area for hunks
         self._scroll = QScrollArea()
@@ -255,6 +284,10 @@ class DiffViewer(QWidget):
             self._hunk_layout.insertWidget(
                 self._hunk_layout.count() - 1, widget
             )
+            self._hunk_widgets.append(widget)
+
+        self._current_hunk_idx = 0 if self._hunk_widgets else -1
+        self._update_nav_state()
 
     def clear(self):
         """Clear the diff display."""
@@ -265,16 +298,55 @@ class DiffViewer(QWidget):
 
     def _clear_hunks(self):
         """Remove all hunk widgets."""
+        self._hunk_widgets.clear()
+        self._current_hunk_idx = -1
         while self._hunk_layout.count() > 1:  # Keep the stretch
             item = self._hunk_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
+        self._update_nav_state()
 
     def _show_message(self, text: str):
         """Show a message instead of hunks."""
         self._scroll.hide()
         self._message_label.setText(text)
         self._message_label.show()
+        self._update_nav_state()
+
+    # ── Hunk navigation ─────────────────────────────────────────────
+
+    def _on_prev_hunk(self):
+        """Scroll to the previous hunk."""
+        if self._current_hunk_idx > 0:
+            self._current_hunk_idx -= 1
+            self._scroll_to_current_hunk()
+
+    def _on_next_hunk(self):
+        """Scroll to the next hunk."""
+        if self._current_hunk_idx < len(self._hunk_widgets) - 1:
+            self._current_hunk_idx += 1
+            self._scroll_to_current_hunk()
+
+    def _scroll_to_current_hunk(self):
+        """Scroll to make the current hunk visible."""
+        if 0 <= self._current_hunk_idx < len(self._hunk_widgets):
+            widget = self._hunk_widgets[self._current_hunk_idx]
+            self._scroll.ensureWidgetVisible(widget, 0, 50)
+        self._update_nav_state()
+
+    def _update_nav_state(self):
+        """Update navigation button states and hunk counter label."""
+        count = len(self._hunk_widgets)
+        if count == 0:
+            self._hunk_label.setText("")
+            self._prev_btn.setEnabled(False)
+            self._next_btn.setEnabled(False)
+            return
+
+        idx = self._current_hunk_idx
+        self._hunk_label.setText(f"Hunk {idx + 1}/{count}")
+        self._prev_btn.setEnabled(idx > 0)
+        self._next_btn.setEnabled(idx < count - 1)
 
     @property
     def current_diff(self) -> DiffFileInfo | None:

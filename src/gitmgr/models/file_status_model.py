@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 
 from gitmgr.core.datatypes import FileEntry, FileStatus
 
@@ -31,6 +32,44 @@ _STATUS_CHARS = {
     FileStatus.CONFLICTED: "!",
     FileStatus.TYPECHANGE: "T",
 }
+
+# Status colors for icon circles
+_STATUS_COLORS: dict[FileStatus, QColor] = {
+    FileStatus.MODIFIED: QColor("#e8a230"),
+    FileStatus.ADDED: QColor("#28a745"),
+    FileStatus.DELETED: QColor("#d73a49"),
+    FileStatus.RENAMED: QColor("#0366d6"),
+    FileStatus.COPIED: QColor("#0366d6"),
+    FileStatus.UNTRACKED: QColor("#6a737d"),
+    FileStatus.CONFLICTED: QColor("#d73a49"),
+    FileStatus.TYPECHANGE: QColor("#6e5494"),
+}
+
+_icon_cache: dict[FileStatus, QIcon] = {}
+
+
+def _make_status_icon(color: QColor) -> QIcon:
+    """Create a small filled-circle icon with the given color."""
+    size = 12
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(color)
+    painter.drawEllipse(1, 1, size - 2, size - 2)
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _get_status_icon(status: FileStatus) -> QIcon | None:
+    """Get a cached status icon for the given file status."""
+    color = _STATUS_COLORS.get(status)
+    if color is None:
+        return None
+    if status not in _icon_cache:
+        _icon_cache[status] = _make_status_icon(color)
+    return _icon_cache[status]
 
 
 class FileStatusRole:
@@ -69,8 +108,10 @@ class FileStatusModel(QAbstractListModel):
         entry = self._entries[index.row()]
 
         if role == Qt.ItemDataRole.DisplayRole:
-            char = _STATUS_CHARS.get(entry.status, " ")
-            return f"  {char}  {entry.path}"
+            return entry.path
+
+        if role == Qt.ItemDataRole.DecorationRole:
+            return _get_status_icon(entry.status)
 
         if role == Qt.ItemDataRole.ToolTipRole:
             label = _STATUS_LABELS.get(entry.status, "")

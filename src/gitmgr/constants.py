@@ -1,7 +1,9 @@
 """Application-wide constants."""
 
+from gitmgr import __version__
+
 APP_NAME = "GitMgr"
-APP_DISPLAY_NAME = "GitMgr"
+APP_DISPLAY_NAME = f"GitMgr v{__version__}"
 ORG_NAME = "GitMgr"
 
 # UI defaults

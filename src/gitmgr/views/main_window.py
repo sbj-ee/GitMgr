@@ -1514,7 +1514,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             f"About {APP_DISPLAY_NAME}",
-            f"{APP_DISPLAY_NAME} v0.1.0\n\n"
+            f"{APP_DISPLAY_NAME}\n\n"
             "A cross-platform Git repository manager\n"
             "inspired by Git Tower.\n\n"
             "Built with PySide6 and pygit2.",

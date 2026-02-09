@@ -64,6 +64,58 @@ class BranchEngine:
             except pygit2.GitError as exc:
                 raise BranchError(f"Failed to checkout '{name}': {exc}") from exc
 
+    def checkout_branch_with_auto_stash(
+        self, name: str, auto_stash: bool = True,
+    ) -> dict:
+        """Checkout a branch, auto-stashing dirty changes if needed.
+
+        Args:
+            name: Branch name to checkout.
+            auto_stash: If True, stash dirty changes before checkout.
+
+        Returns:
+            Dict with keys:
+                stashed_from: branch name if changes were stashed, else None
+                auto_stash_oid: OID of stash created, else None
+        """
+        from gitmgr.core.stash_ops import StashEngine
+
+        result = {"stashed_from": None, "auto_stash_oid": None}
+
+        if auto_stash:
+            status = self._repo.status()
+            is_dirty = any(
+                flags != pygit2.GIT_STATUS_CURRENT
+                and not (flags & pygit2.GIT_STATUS_IGNORED)
+                for flags in status.values()
+            )
+            if is_dirty:
+                current = (
+                    self._repo.head.shorthand
+                    if not self._repo.head_is_detached
+                    else "HEAD"
+                )
+                stash_engine = StashEngine(self._repo)
+                try:
+                    msg = (
+                        f"GitMgr auto-stash: switching from "
+                        f"{current} to {name}"
+                    )
+                    oid = stash_engine.save(
+                        message=msg, include_untracked=True,
+                    )
+                    result["stashed_from"] = current
+                    result["auto_stash_oid"] = oid
+                    logger.info(
+                        "Auto-stashed changes on {} before checkout to {}",
+                        current, name,
+                    )
+                except Exception:
+                    pass  # Nothing to stash
+
+        self.checkout_branch(name)
+        return result
+
     def rename_branch(self, old_name: str, new_name: str) -> None:
         """Rename a local branch."""
         with self._lock:

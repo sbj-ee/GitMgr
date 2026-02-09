@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStatusBar,
+    QTabBar,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -40,6 +41,7 @@ from gitmgr.core.merge_ops import MergeEngine
 from gitmgr.core.repository import GitRepository
 from gitmgr.core.stash_ops import StashEngine
 from gitmgr.core.staging import StagingEngine
+from gitmgr.core.pullrequest_ops import PullRequestEngine
 from gitmgr.core.tag_ops import TagEngine
 from gitmgr.views.blame_view import BlameView
 from gitmgr.views.branch_comparison_view import BranchComparisonView
@@ -47,9 +49,11 @@ from gitmgr.views.command_palette import CommandPalette, PaletteCommand
 from gitmgr.views.conflict_view import ConflictView
 from gitmgr.views.commit_detail import CommitDetailView
 from gitmgr.views.commit_panel import CommitPanel
+from gitmgr.views.create_pr_dialog import CreatePRDialog
 from gitmgr.views.diff_viewer import DiffViewer
 from gitmgr.views.image_diff_view import ImageDiffView, is_image_path
 from gitmgr.views.history_view import HistoryView
+from gitmgr.views.pullrequest_view import PullRequestListView
 from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
@@ -60,6 +64,7 @@ from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
 from gitmgr.workers.pull_worker import PullWorker
+from gitmgr.workers.pr_worker import PullRequestWorker
 from gitmgr.workers.push_worker import PushWorker
 from gitmgr.workers.status_worker import StatusWorker
 
@@ -72,6 +77,11 @@ class MainWindow(QMainWindow):
         self._repo_path: Optional[str] = None
         self._repo: Optional[GitRepository] = None
         self._settings = QSettings()
+
+        # Tab state
+        self._tab_states: list[dict] = []
+        self._current_tab_index: int = -1
+        self._switching_tabs: bool = False
 
         # Debounce timer for auto-refresh
         self._refresh_timer = QTimer(self)
@@ -94,6 +104,9 @@ class MainWindow(QMainWindow):
 
         # Show welcome screen at startup
         self._center_stack.setCurrentWidget(self._welcome_view)
+
+        # Restore saved tabs from previous session
+        self._restore_tabs()
 
         logger.info("MainWindow initialized")
 
@@ -129,6 +142,7 @@ class MainWindow(QMainWindow):
         self._sidebar.branch_compare_requested.connect(
             self._on_branch_compare_with_current
         )
+        self._sidebar.pull_requests_clicked.connect(self._on_show_pull_requests)
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
@@ -194,6 +208,13 @@ class MainWindow(QMainWindow):
         )
         self._center_stack.addWidget(self._branch_compare_view)
 
+        # Pull request list view (page 7)
+        self._pr_list_view = PullRequestListView()
+        self._pr_list_view.pr_selected.connect(self._on_pr_selected)
+        self._pr_list_view.create_pr_requested.connect(self._on_create_pr)
+        self._pr_list_view.refresh_requested.connect(self._on_refresh_prs)
+        self._center_stack.addWidget(self._pr_list_view)
+
         center_layout.addWidget(self._center_stack, stretch=3)
 
         # Commit panel at bottom of center
@@ -236,7 +257,32 @@ class MainWindow(QMainWindow):
         # Set initial sizes (sidebar:center:right = 220:400:380)
         self._main_splitter.setSizes([SIDEBAR_DEFAULT_WIDTH, 400, 380])
 
-        self.setCentralWidget(self._main_splitter)
+        # Tab bar above the splitter
+        self._tab_bar = QTabBar()
+        self._tab_bar.setTabsClosable(True)
+        self._tab_bar.setMovable(True)
+        self._tab_bar.setExpanding(False)
+        self._tab_bar.currentChanged.connect(self._on_tab_switched)
+        self._tab_bar.tabCloseRequested.connect(self._on_tab_close_requested)
+        self._tab_bar.hide()  # Hidden until a repo is opened
+
+        # "+" button for opening new repos
+        add_tab_btn = QToolButton()
+        add_tab_btn.setText("+")
+        add_tab_btn.setToolTip("Open Repository...")
+        add_tab_btn.setAutoRaise(True)
+        add_tab_btn.setFixedSize(24, 24)
+        add_tab_btn.clicked.connect(self._on_open_repository)
+        self._tab_bar.setCornerWidget(add_tab_btn)
+
+        # Root layout: tab bar + splitter
+        root_widget = QWidget()
+        root_layout = QVBoxLayout(root_widget)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+        root_layout.addWidget(self._tab_bar)
+        root_layout.addWidget(self._main_splitter)
+        self.setCentralWidget(root_widget)
 
     def _setup_menus(self):
         """Create the menu bar."""
@@ -290,6 +336,11 @@ class MainWindow(QMainWindow):
             self._on_show_branch_compare
         )
         repo_menu.addAction(self._compare_branches_action)
+
+        self._pull_requests_action = QAction("&Pull Requests...", self)
+        self._pull_requests_action.setEnabled(False)
+        self._pull_requests_action.triggered.connect(self._on_show_pull_requests)
+        repo_menu.addAction(self._pull_requests_action)
 
         repo_menu.addSeparator()
 
@@ -357,6 +408,18 @@ class MainWindow(QMainWindow):
         rebase_action = QAction("&Interactive Rebase...", self)
         rebase_action.triggered.connect(self._on_start_rebase)
         branch_menu.addAction(rebase_action)
+
+        branch_menu.addSeparator()
+
+        self._auto_stash_action = QAction("Auto-Stash on Branch Switch", self)
+        self._auto_stash_action.setCheckable(True)
+        self._auto_stash_action.setChecked(
+            self._settings.value("branch/auto_stash", True, type=bool)
+        )
+        self._auto_stash_action.toggled.connect(
+            lambda checked: self._settings.setValue("branch/auto_stash", checked)
+        )
+        branch_menu.addAction(self._auto_stash_action)
 
         # Remote menu
         remote_menu = menubar.addMenu("Re&mote")
@@ -599,6 +662,14 @@ class MainWindow(QMainWindow):
                 "Git Flow: Finish Hotfix", "Merge hotfix into main and develop",
                 self._on_gitflow_finish_hotfix, "", category="Git Flow",
             ),
+            PaletteCommand(
+                "Pull Requests", "View and manage pull requests",
+                self._on_show_pull_requests, "", category="Repository",
+            ),
+            PaletteCommand(
+                "Create Pull Request", "Create a new pull request",
+                self._on_create_pr, "", category="Repository",
+            ),
         ])
 
         # Global shortcut
@@ -608,6 +679,36 @@ class MainWindow(QMainWindow):
         )
         palette_shortcut.activated.connect(self._show_command_palette)
 
+        # Tab shortcuts
+        close_tab_shortcut = QShortcut(QKeySequence("Ctrl+W"), self)
+        close_tab_shortcut.activated.connect(self._close_current_tab)
+
+        next_tab_shortcut = QShortcut(QKeySequence("Ctrl+Tab"), self)
+        next_tab_shortcut.activated.connect(self._next_tab)
+
+        prev_tab_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Tab"), self)
+        prev_tab_shortcut.activated.connect(self._prev_tab)
+
+    @Slot()
+    def _close_current_tab(self):
+        """Close the active tab (Ctrl+W)."""
+        if self._current_tab_index >= 0:
+            self._on_tab_close_requested(self._current_tab_index)
+
+    @Slot()
+    def _next_tab(self):
+        """Switch to next tab (Ctrl+Tab)."""
+        if len(self._tab_states) > 1:
+            new_idx = (self._current_tab_index + 1) % len(self._tab_states)
+            self._tab_bar.setCurrentIndex(new_idx)
+
+    @Slot()
+    def _prev_tab(self):
+        """Switch to previous tab (Ctrl+Shift+Tab)."""
+        if len(self._tab_states) > 1:
+            new_idx = (self._current_tab_index - 1) % len(self._tab_states)
+            self._tab_bar.setCurrentIndex(new_idx)
+
     @Slot()
     def _show_command_palette(self):
         """Show the command palette."""
@@ -615,9 +716,14 @@ class MainWindow(QMainWindow):
         self._palette.show_palette()
 
     def closeEvent(self, event):
-        """Save window geometry on close."""
+        """Save window geometry and open tabs on close."""
         self._settings.setValue("mainwindow/geometry", self.saveGeometry())
         self._settings.setValue("mainwindow/state", self.saveState())
+        # Persist open tabs
+        self._save_current_tab_state()
+        tab_paths = [t["repo_path"] for t in self._tab_states]
+        self._settings.setValue("open_tabs", tab_paths)
+        self._settings.setValue("active_tab_index", self._current_tab_index)
         super().closeEvent(event)
 
     # ── Repository management ────────────────────────────────────────
@@ -639,7 +745,7 @@ class MainWindow(QMainWindow):
             self.open_repository(path)
 
     def open_repository(self, path: str):
-        """Open a Git repository at the given path."""
+        """Open a Git repository at the given path (in a new or existing tab)."""
         # Walk up to find .git directory
         check = path
         while check != os.path.dirname(check):
@@ -657,6 +763,35 @@ class MainWindow(QMainWindow):
             )
             return
 
+        # Check if this repo already has a tab
+        for i, state in enumerate(self._tab_states):
+            if state["repo_path"] == path:
+                self._tab_bar.setCurrentIndex(i)
+                return
+
+        # Save current tab state before opening new one
+        self._save_current_tab_state()
+
+        # Create new tab state
+        new_state = {
+            "repo_path": path,
+            "center_page_index": 0,
+            "right_page_index": 0,
+            "commit_draft": "",
+        }
+        self._tab_states.append(new_state)
+
+        # Add tab to bar
+        repo_name = os.path.basename(path)
+        self._switching_tabs = True
+        new_index = self._tab_bar.addTab(repo_name)
+        self._tab_bar.setTabToolTip(new_index, path)
+        self._tab_bar.show()
+        self._tab_bar.setCurrentIndex(new_index)
+        self._switching_tabs = False
+
+        # Activate the new tab
+        self._current_tab_index = new_index
         self._repo_path = path
         self._repo = GitRepository(path)
         self._add_recent_repo(path)
@@ -667,7 +802,109 @@ class MainWindow(QMainWindow):
         self._refresh_sidebar()
         self._update_sync_indicators()
         self._auto_fetch_timer.start()
-        logger.info("Opened repository: {}", path)
+        logger.info("Opened repository in tab {}: {}", new_index, path)
+
+    # ── Tab management ────────────────────────────────────────────────
+
+    def _save_current_tab_state(self):
+        """Snapshot current UI state into the active tab state dict."""
+        if (
+            self._current_tab_index < 0
+            or self._current_tab_index >= len(self._tab_states)
+        ):
+            return
+        state = self._tab_states[self._current_tab_index]
+        state["center_page_index"] = self._center_stack.currentIndex()
+        state["right_page_index"] = self._right_stack.currentIndex()
+        state["commit_draft"] = self._commit_panel.message
+
+    def _restore_tab_state(self, index: int):
+        """Load state from self._tab_states[index] into the UI."""
+        if index < 0 or index >= len(self._tab_states):
+            return
+        state = self._tab_states[index]
+        self._current_tab_index = index
+        self._repo_path = state["repo_path"]
+        self._repo = GitRepository(state["repo_path"])
+        self._update_window_for_repo()
+        self._refresh_status()
+        self._refresh_history()
+        self._refresh_sidebar()
+        self._update_sync_indicators()
+        self._center_stack.setCurrentIndex(state["center_page_index"])
+        self._right_stack.setCurrentIndex(state["right_page_index"])
+        self._commit_panel.set_message_draft(state["commit_draft"])
+        self._auto_fetch_timer.start()
+
+    @Slot(int)
+    def _on_tab_switched(self, index: int):
+        """Handle tab bar selection change."""
+        if self._switching_tabs or index < 0:
+            return
+        if index == self._current_tab_index:
+            return
+        self._save_current_tab_state()
+        self._restore_tab_state(index)
+
+    @Slot(int)
+    def _on_tab_close_requested(self, index: int):
+        """Close a repository tab."""
+        if index < 0 or index >= len(self._tab_states):
+            return
+
+        self._switching_tabs = True
+
+        if len(self._tab_states) == 1:
+            # Closing last tab — show welcome screen
+            self._tab_states.clear()
+            self._tab_bar.removeTab(0)
+            self._tab_bar.hide()
+            self._current_tab_index = -1
+            self._repo_path = None
+            self._repo = None
+            self._center_stack.setCurrentWidget(self._welcome_view)
+            self._auto_fetch_timer.stop()
+            self.setWindowTitle(APP_DISPLAY_NAME)
+            self._commit_panel.clear_message()
+            self._diff_viewer.clear()
+            self._switching_tabs = False
+            return
+
+        # Remove the tab state
+        self._tab_states.pop(index)
+        self._tab_bar.removeTab(index)
+
+        # Determine which tab to switch to
+        new_index = min(index, len(self._tab_states) - 1)
+        self._tab_bar.setCurrentIndex(new_index)
+        self._switching_tabs = False
+
+        # Restore the new current tab
+        self._restore_tab_state(new_index)
+
+    def _restore_tabs(self):
+        """Restore tabs from previous session."""
+        tab_paths = self._settings.value("open_tabs", []) or []
+        active = self._settings.value("active_tab_index", 0)
+        if not tab_paths:
+            return
+
+        valid_paths = [p for p in tab_paths if os.path.isdir(
+            os.path.join(p, ".git")
+        )]
+        if not valid_paths:
+            return
+
+        for path in valid_paths:
+            self.open_repository(path)
+
+        # Restore active tab
+        try:
+            active_idx = int(active)
+        except (TypeError, ValueError):
+            active_idx = 0
+        if 0 <= active_idx < len(self._tab_states):
+            self._tab_bar.setCurrentIndex(active_idx)
 
     def _update_window_for_repo(self):
         """Update the UI after opening a repository."""
@@ -691,6 +928,7 @@ class MainWindow(QMainWindow):
         self._search_action.setEnabled(True)
         self._undo_commit_action.setEnabled(True)
         self._compare_branches_action.setEnabled(True)
+        self._pull_requests_action.setEnabled(True)
         self._gitflow_menu.setEnabled(True)
         self._branch_menu.setEnabled(True)
         self._remote_menu.setEnabled(True)
@@ -834,23 +1072,213 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _on_checkout_branch(self, name: str):
-        """Checkout a branch."""
+        """Checkout a branch with auto-stash support."""
         if not self._repo_path:
             return
+
+        auto_stash = self._settings.value("branch/auto_stash", True, type=bool)
+
         try:
             from gitmgr.core.branch_ops import BranchEngine
             repo = pygit2.Repository(self._repo_path)
             engine = BranchEngine(repo)
-            engine.checkout_branch(name)
+            result = engine.checkout_branch_with_auto_stash(
+                name, auto_stash=auto_stash,
+            )
+
+            if result["stashed_from"]:
+                self._record_auto_stash(
+                    result["stashed_from"], result["auto_stash_oid"],
+                )
+                self.statusBar().showMessage(
+                    f"Auto-stashed changes on {result['stashed_from']}, "
+                    f"checked out {name}", 5000,
+                )
+            else:
+                self.statusBar().showMessage(f"Checked out: {name}", 3000)
+
             self._repo = GitRepository(self._repo_path)
             self._refresh_sidebar()
             self._refresh_status()
             self._refresh_history()
             self._update_window_for_repo()
-            self.statusBar().showMessage(f"Checked out: {name}", 3000)
+
+            self._offer_auto_stash_pop(name)
+
         except Exception as exc:
             logger.error("Checkout failed: {}", exc)
             QMessageBox.warning(self, "Checkout Failed", str(exc))
+
+    # ── Auto-stash helpers ────────────────────────────────────────────
+
+    def _auto_stash_key(self, branch_name: str) -> str:
+        """QSettings key for auto-stash tracking."""
+        import hashlib
+        repo_hash = hashlib.md5(
+            self._repo_path.encode()
+        ).hexdigest()[:8]
+        return f"auto_stash/{repo_hash}/{branch_name}"
+
+    def _record_auto_stash(self, branch_name: str, stash_oid: str):
+        self._settings.setValue(
+            self._auto_stash_key(branch_name), stash_oid,
+        )
+
+    def _get_auto_stash(self, branch_name: str) -> str | None:
+        return self._settings.value(
+            self._auto_stash_key(branch_name), None,
+        )
+
+    def _clear_auto_stash(self, branch_name: str):
+        self._settings.remove(self._auto_stash_key(branch_name))
+
+    def _offer_auto_stash_pop(self, branch_name: str):
+        """If the target branch has an auto-stash, offer to pop it."""
+        stash_oid = self._get_auto_stash(branch_name)
+        if not stash_oid:
+            return
+
+        stashes = self._repo.list_stashes()
+        matching_index = None
+        for stash in stashes:
+            if stash.oid == stash_oid:
+                matching_index = stash.index
+                break
+
+        if matching_index is None:
+            self._clear_auto_stash(branch_name)
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Restore Auto-Stashed Changes",
+            f"Branch '{branch_name}' has auto-stashed changes.\n"
+            "Restore them now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            try:
+                from gitmgr.core.stash_ops import StashEngine
+                repo = pygit2.Repository(self._repo_path)
+                StashEngine(repo).pop(matching_index)
+                self._clear_auto_stash(branch_name)
+                self._refresh_status()
+                self._refresh_sidebar()
+                self.statusBar().showMessage(
+                    f"Restored auto-stashed changes on {branch_name}", 5000,
+                )
+            except Exception as exc:
+                logger.error("Auto-stash pop failed: {}", exc)
+                QMessageBox.warning(self, "Restore Failed", str(exc))
+        else:
+            self._clear_auto_stash(branch_name)
+
+    # ── Pull Request integration ────────────────────────────────────
+
+    @Slot()
+    def _on_show_pull_requests(self):
+        """Switch to the pull requests view and start loading PRs."""
+        if not self._repo_path:
+            return
+
+        self._center_stack.setCurrentWidget(self._pr_list_view)
+
+        if not PullRequestEngine.is_gh_available():
+            self._pr_list_view.show_unavailable(
+                "GitHub CLI (gh) is not installed.\n\n"
+                "Install it from https://cli.github.com/ to use "
+                "pull request features."
+            )
+            return
+
+        engine = PullRequestEngine(self._repo_path)
+        if not engine.is_gh_authenticated():
+            self._pr_list_view.show_unavailable(
+                "GitHub CLI (gh) is not authenticated.\n\n"
+                "Run 'gh auth login' in a terminal to authenticate."
+            )
+            return
+
+        self._load_pull_requests("open")
+
+    def _load_pull_requests(self, state: str):
+        """Start a background worker to load pull requests."""
+        from PySide6.QtCore import QThreadPool
+
+        worker = PullRequestWorker(self._repo_path, state=state)
+        worker.signals.finished.connect(self._on_pr_list_loaded)
+        worker.signals.error.connect(self._on_pr_list_error)
+        QThreadPool.globalInstance().start(worker)
+        self.statusBar().showMessage("Loading pull requests...", 5000)
+
+    @Slot(object)
+    def _on_pr_list_loaded(self, prs):
+        """Handle pull request list results."""
+        self._pr_list_view.refresh(prs)
+        self.statusBar().showMessage(
+            f"Loaded {len(prs)} pull request(s)", 3000,
+        )
+
+    @Slot(str, str)
+    def _on_pr_list_error(self, msg, tb):
+        """Handle pull request list error."""
+        self._pr_list_view.show_unavailable(f"Failed to load PRs:\n{msg}")
+        logger.error("PR list error: {}", msg)
+
+    @Slot(str)
+    def _on_refresh_prs(self, state: str):
+        """Refresh pull requests with the given state filter."""
+        if self._repo_path:
+            self._load_pull_requests(state)
+
+    @Slot(object)
+    def _on_pr_selected(self, pr):
+        """Open a pull request URL in the browser."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(pr.url))
+
+    @Slot()
+    def _on_create_pr(self):
+        """Show the create PR dialog and create the PR."""
+        if not self._repo_path:
+            return
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            branches = list(repo.branches.local)
+        except Exception:
+            branches = []
+
+        default_base = "main" if "main" in branches else (
+            "master" if "master" in branches else ""
+        )
+
+        dialog = CreatePRDialog(branches, default_base, parent=self)
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+
+        if not dialog.title:
+            QMessageBox.warning(self, "Missing Title", "PR title is required.")
+            return
+
+        try:
+            engine = PullRequestEngine(self._repo_path)
+            pr = engine.create_pull_request(
+                title=dialog.title,
+                body=dialog.body,
+                base=dialog.base_branch or None,
+                draft=dialog.is_draft,
+            )
+            self.statusBar().showMessage(
+                f"Created PR #{pr.number}: {pr.title}", 5000,
+            )
+            # Refresh the list
+            self._load_pull_requests("open")
+        except Exception as exc:
+            logger.error("Failed to create PR: {}", exc)
+            QMessageBox.warning(self, "Create PR Failed", str(exc))
 
     @Slot()
     def _on_create_branch(self):

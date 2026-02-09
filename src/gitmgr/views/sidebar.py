@@ -56,6 +56,7 @@ class Sidebar(QWidget):
     stash_selected = Signal(int, str)  # (index, oid)
     submodule_update_requested = Signal(str)
     branch_compare_requested = Signal(str)
+    pull_requests_clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -94,6 +95,9 @@ class Sidebar(QWidget):
 
         self._history_item = QTreeWidgetItem(self._workspace_item, ["History"])
         self._history_item.setData(0, Qt.ItemDataRole.UserRole, "history")
+
+        self._pr_item = QTreeWidgetItem(self._workspace_item, ["Pull Requests"])
+        self._pr_item.setData(0, Qt.ItemDataRole.UserRole, "pull_requests")
 
         self._branches_item = QTreeWidgetItem(self._tree, ["BRANCHES"])
         self._branches_item.setFlags(
@@ -235,6 +239,8 @@ class Sidebar(QWidget):
             self.working_copy_clicked.emit()
         elif data == "history":
             self.history_clicked.emit()
+        elif data == "pull_requests":
+            self.pull_requests_clicked.emit()
         elif data and data.startswith("tag:"):
             tag_name = data[len("tag:"):]
             self.tag_selected.emit(tag_name)

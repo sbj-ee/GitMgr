@@ -62,3 +62,7 @@ class RebaseError(GitMgrError):
 
 class GitFlowError(GitMgrError):
     """Raised when a Git Flow operation fails."""
+
+
+class PullRequestError(GitMgrError):
+    """Raised when a pull request operation fails."""

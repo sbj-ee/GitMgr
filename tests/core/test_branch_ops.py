@@ -65,6 +65,59 @@ class TestRenameBranch:
         assert "feature" not in repo.branches.local
 
 
+class TestAutoStash:
+    def test_checkout_with_auto_stash_dirty(self, temp_repo_with_branches):
+        """Dirty repo auto-stashes and checks out successfully."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        # Working copy is already dirty (hello.txt modified + newfile.txt untracked)
+        result = engine.checkout_branch_with_auto_stash("feature")
+
+        assert repo.head.shorthand == "feature"
+        assert result["stashed_from"] == "main"
+        assert result["auto_stash_oid"] is not None
+        # Working directory should be clean after auto-stash
+        status = repo.status()
+        dirty = {
+            p for p, f in status.items()
+            if f != pygit2.GIT_STATUS_CURRENT
+            and not (f & pygit2.GIT_STATUS_IGNORED)
+        }
+        assert len(dirty) == 0
+
+    def test_checkout_with_auto_stash_clean(self, temp_repo_with_branches):
+        """Clean repo returns no stash info."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        # Reset working copy to clean state
+        repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)
+        from pathlib import Path
+        newfile = Path(repo.workdir) / "newfile.txt"
+        if newfile.exists():
+            newfile.unlink()
+
+        result = engine.checkout_branch_with_auto_stash("feature")
+
+        assert repo.head.shorthand == "feature"
+        assert result["stashed_from"] is None
+        assert result["auto_stash_oid"] is None
+
+    def test_checkout_with_auto_stash_disabled(self, temp_repo_with_branches):
+        """auto_stash=False skips stashing."""
+        repo = pygit2.Repository(temp_repo_with_branches)
+        engine = BranchEngine(repo)
+
+        result = engine.checkout_branch_with_auto_stash(
+            "feature", auto_stash=False,
+        )
+
+        assert repo.head.shorthand == "feature"
+        assert result["stashed_from"] is None
+        assert result["auto_stash_oid"] is None
+
+
 class TestDeleteBranch:
     def test_delete_branch(self, temp_repo_with_branches):
         repo = pygit2.Repository(temp_repo_with_branches)

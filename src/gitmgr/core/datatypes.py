@@ -215,3 +215,17 @@ class SubmoduleInfo:
     url: str
     head_oid: Optional[str] = None
     is_initialized: bool = False
+
+
+@dataclass(frozen=True)
+class PullRequestInfo:
+    """Information about a pull request."""
+
+    number: int
+    title: str
+    state: str  # "OPEN", "CLOSED", "MERGED"
+    author: str
+    base_branch: str
+    head_branch: str
+    url: str
+    is_draft: bool = False

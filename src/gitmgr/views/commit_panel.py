@@ -152,3 +152,7 @@ class CommitPanel(QWidget):
     @property
     def is_amend(self) -> bool:
         return self._amend_check.isChecked()
+
+    def set_message_draft(self, text: str):
+        """Set the message editor text (for restoring tab state)."""
+        self._message_edit.setPlainText(text)

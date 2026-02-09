@@ -52,3 +52,11 @@ class SettingsManager:
     @auto_fetch_interval_seconds.setter
     def auto_fetch_interval_seconds(self, seconds: int):
         self._settings.setValue("remote/auto_fetch_interval", seconds)
+
+    @property
+    def auto_stash_enabled(self) -> bool:
+        return self._settings.value("branch/auto_stash", True, type=bool)
+
+    @auto_stash_enabled.setter
+    def auto_stash_enabled(self, enabled: bool):
+        self._settings.setValue("branch/auto_stash", enabled)

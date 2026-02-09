@@ -42,6 +42,7 @@ from gitmgr.core.stash_ops import StashEngine
 from gitmgr.core.staging import StagingEngine
 from gitmgr.core.tag_ops import TagEngine
 from gitmgr.views.blame_view import BlameView
+from gitmgr.views.branch_comparison_view import BranchComparisonView
 from gitmgr.views.command_palette import CommandPalette, PaletteCommand
 from gitmgr.views.conflict_view import ConflictView
 from gitmgr.views.commit_detail import CommitDetailView
@@ -52,9 +53,9 @@ from gitmgr.views.history_view import HistoryView
 from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
+from gitmgr.views.statusbar_progress import StatusBarProgress
 from gitmgr.views.welcome_view import WelcomeView
 from gitmgr.views.working_copy_view import WorkingCopyView
-from gitmgr.views.progress_dialog import ProgressDialog
 from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
@@ -125,6 +126,9 @@ class MainWindow(QMainWindow):
         self._sidebar.submodule_update_requested.connect(
             self._on_submodule_update
         )
+        self._sidebar.branch_compare_requested.connect(
+            self._on_branch_compare_with_current
+        )
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
@@ -180,6 +184,16 @@ class MainWindow(QMainWindow):
         self._welcome_view.open_requested.connect(self._on_open_repository)
         self._center_stack.addWidget(self._welcome_view)
 
+        # Branch comparison view (page 6)
+        self._branch_compare_view = BranchComparisonView()
+        self._branch_compare_view.compare_requested.connect(
+            self._on_branch_compare
+        )
+        self._branch_compare_view.commit_selected.connect(
+            self._on_commit_selected
+        )
+        self._center_stack.addWidget(self._branch_compare_view)
+
         center_layout.addWidget(self._center_stack, stretch=3)
 
         # Commit panel at bottom of center
@@ -200,6 +214,9 @@ class MainWindow(QMainWindow):
         self._diff_viewer.discard_lines_requested.connect(self._on_discard_lines)
         self._diff_viewer.stage_lines_requested.connect(self._on_stage_lines)
         self._diff_viewer.unstage_lines_requested.connect(self._on_unstage_lines)
+        self._diff_viewer.stage_selected_hunks_requested.connect(self._on_stage_selected_hunks)
+        self._diff_viewer.unstage_selected_hunks_requested.connect(self._on_unstage_selected_hunks)
+        self._diff_viewer.discard_selected_hunks_requested.connect(self._on_discard_selected_hunks)
         self._right_stack.addWidget(self._diff_viewer)  # page 0
 
         self._commit_detail = CommitDetailView()
@@ -266,6 +283,65 @@ class MainWindow(QMainWindow):
         self._undo_commit_action.setEnabled(False)
         self._undo_commit_action.triggered.connect(self._on_undo_last_commit)
         repo_menu.addAction(self._undo_commit_action)
+
+        self._compare_branches_action = QAction("Compare &Branches...", self)
+        self._compare_branches_action.setEnabled(False)
+        self._compare_branches_action.triggered.connect(
+            self._on_show_branch_compare
+        )
+        repo_menu.addAction(self._compare_branches_action)
+
+        repo_menu.addSeparator()
+
+        # Git Flow submenu
+        self._gitflow_menu = repo_menu.addMenu("&Git Flow")
+        self._gitflow_menu.setEnabled(False)
+
+        self._gitflow_init_action = QAction("&Initialize Git Flow...", self)
+        self._gitflow_init_action.triggered.connect(self._on_gitflow_init)
+        self._gitflow_menu.addAction(self._gitflow_init_action)
+
+        self._gitflow_menu.addSeparator()
+
+        self._gitflow_start_feature = QAction("Start &Feature...", self)
+        self._gitflow_start_feature.triggered.connect(
+            self._on_gitflow_start_feature
+        )
+        self._gitflow_menu.addAction(self._gitflow_start_feature)
+
+        self._gitflow_finish_feature = QAction("Finish F&eature...", self)
+        self._gitflow_finish_feature.triggered.connect(
+            self._on_gitflow_finish_feature
+        )
+        self._gitflow_menu.addAction(self._gitflow_finish_feature)
+
+        self._gitflow_menu.addSeparator()
+
+        self._gitflow_start_release = QAction("Start &Release...", self)
+        self._gitflow_start_release.triggered.connect(
+            self._on_gitflow_start_release
+        )
+        self._gitflow_menu.addAction(self._gitflow_start_release)
+
+        self._gitflow_finish_release = QAction("Finish Re&lease...", self)
+        self._gitflow_finish_release.triggered.connect(
+            self._on_gitflow_finish_release
+        )
+        self._gitflow_menu.addAction(self._gitflow_finish_release)
+
+        self._gitflow_menu.addSeparator()
+
+        self._gitflow_start_hotfix = QAction("Start &Hotfix...", self)
+        self._gitflow_start_hotfix.triggered.connect(
+            self._on_gitflow_start_hotfix
+        )
+        self._gitflow_menu.addAction(self._gitflow_start_hotfix)
+
+        self._gitflow_finish_hotfix = QAction("Finish Ho&tfix...", self)
+        self._gitflow_finish_hotfix.triggered.connect(
+            self._on_gitflow_finish_hotfix
+        )
+        self._gitflow_menu.addAction(self._gitflow_finish_hotfix)
 
         # Branch menu
         branch_menu = menubar.addMenu("&Branch")
@@ -387,6 +463,9 @@ class MainWindow(QMainWindow):
         self._branch_label = QLabel("No repository")
         status.addWidget(self._branch_label)
 
+        self._progress_widget = StatusBarProgress()
+        status.addPermanentWidget(self._progress_widget)
+
         self._push_pull_label = QLabel("")
         status.addPermanentWidget(self._push_pull_label)
 
@@ -488,6 +567,38 @@ class MainWindow(QMainWindow):
                 self._on_toggle_theme, "", category="View",
                 requires_repo=False,
             ),
+            PaletteCommand(
+                "Compare Branches", "Compare two branches side by side",
+                self._on_show_branch_compare, "", category="Repository",
+            ),
+            PaletteCommand(
+                "Git Flow: Initialize", "Initialize Git Flow in this repo",
+                self._on_gitflow_init, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Start Feature", "Create a new feature branch",
+                self._on_gitflow_start_feature, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Finish Feature", "Merge feature into develop",
+                self._on_gitflow_finish_feature, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Start Release", "Create a new release branch",
+                self._on_gitflow_start_release, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Finish Release", "Merge release into main and develop",
+                self._on_gitflow_finish_release, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Start Hotfix", "Create a new hotfix branch",
+                self._on_gitflow_start_hotfix, "", category="Git Flow",
+            ),
+            PaletteCommand(
+                "Git Flow: Finish Hotfix", "Merge hotfix into main and develop",
+                self._on_gitflow_finish_hotfix, "", category="Git Flow",
+            ),
         ])
 
         # Global shortcut
@@ -579,6 +690,8 @@ class MainWindow(QMainWindow):
         self._refresh_action.setEnabled(True)
         self._search_action.setEnabled(True)
         self._undo_commit_action.setEnabled(True)
+        self._compare_branches_action.setEnabled(True)
+        self._gitflow_menu.setEnabled(True)
         self._branch_menu.setEnabled(True)
         self._remote_menu.setEnabled(True)
 
@@ -940,6 +1053,264 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Delete tag failed: {}", exc)
             QMessageBox.warning(self, "Delete Tag Failed", str(exc))
+
+    # ── Branch comparison ─────────────────────────────────────────────
+
+    @Slot()
+    def _on_show_branch_compare(self):
+        """Show the branch comparison view."""
+        if not self._repo_path:
+            return
+        repo = pygit2.Repository(self._repo_path)
+        branch_names = sorted(repo.branches.local)
+        self._branch_compare_view.set_branches(branch_names)
+        self._center_stack.setCurrentWidget(self._branch_compare_view)
+
+    @Slot(str)
+    def _on_branch_compare_with_current(self, other_branch: str):
+        """Compare a branch with the current HEAD branch (from sidebar)."""
+        if not self._repo_path:
+            return
+        repo = pygit2.Repository(self._repo_path)
+        if repo.head_is_unborn:
+            return
+        head_ref = repo.head
+        current_branch = None
+        for name in repo.branches.local:
+            if repo.branches[name].resolve().target == head_ref.target:
+                ref_name = repo.branches[name].name
+                if head_ref.name == ref_name:
+                    current_branch = name
+                    break
+        if current_branch is None:
+            current_branch = repo.branches.local.__iter__().__next__()
+        branch_names = sorted(repo.branches.local)
+        self._branch_compare_view.set_branches(branch_names)
+        self._branch_compare_view.pre_select(current_branch, other_branch)
+        self._center_stack.setCurrentWidget(self._branch_compare_view)
+        self._on_branch_compare(current_branch, other_branch)
+
+    @Slot(str, str)
+    def _on_branch_compare(self, branch_a: str, branch_b: str):
+        """Execute branch comparison and display results."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.log_walker import LogWalker
+            repo = pygit2.Repository(self._repo_path)
+            walker = LogWalker(repo)
+            a_only, b_only = walker.compare_branches(branch_a, branch_b)
+            self._branch_compare_view.show_results(
+                branch_a, branch_b, a_only, b_only
+            )
+        except Exception as exc:
+            logger.error(f"Branch comparison failed: {exc}")
+            QMessageBox.warning(
+                self, "Compare Failed", str(exc)
+            )
+
+    # ── Git Flow operations ────────────────────────────────────────────
+
+    def _gitflow_engine(self):
+        """Create a GitFlowEngine for the current repo."""
+        from gitmgr.core.gitflow_ops import GitFlowEngine
+        return GitFlowEngine(pygit2.Repository(self._repo_path))
+
+    @Slot()
+    def _on_gitflow_init(self):
+        """Initialize Git Flow in the current repo."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        develop, ok = QInputDialog.getText(
+            self, "Initialize Git Flow",
+            "Develop branch name:", text="develop",
+        )
+        if not ok or not develop.strip():
+            return
+        try:
+            engine = self._gitflow_engine()
+            repo = pygit2.Repository(self._repo_path)
+            # Determine main branch name from HEAD
+            main = "main"
+            if not repo.head_is_unborn:
+                head_name = repo.head.shorthand
+                if head_name in ("main", "master"):
+                    main = head_name
+            engine.initialize(main=main, develop=develop.strip())
+            self.statusBar().showMessage("Git Flow initialized", 5000)
+            self._refresh_sidebar()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_start_feature(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Start Feature", "Feature name:",
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            engine = self._gitflow_engine()
+            branch = engine.start_feature(name.strip())
+            self.statusBar().showMessage(f"Started feature: {branch}", 5000)
+            self._refresh_sidebar()
+            self._refresh_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_finish_feature(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        repo = pygit2.Repository(self._repo_path)
+        try:
+            engine = self._gitflow_engine()
+            prefix = engine._get_prefix("feature")
+        except Exception:
+            prefix = "feature/"
+        # Find current feature branches
+        features = [
+            n[len(prefix):] for n in repo.branches.local
+            if n.startswith(prefix)
+        ]
+        if not features:
+            QMessageBox.information(
+                self, "Git Flow", "No feature branches found."
+            )
+            return
+        name, ok = QInputDialog.getItem(
+            self, "Finish Feature", "Select feature:", features, 0, False,
+        )
+        if not ok:
+            return
+        try:
+            engine = self._gitflow_engine()
+            engine.finish_feature(name)
+            self.statusBar().showMessage(
+                f"Finished feature: {prefix}{name}", 5000
+            )
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_start_release(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        version, ok = QInputDialog.getText(
+            self, "Start Release", "Release version:",
+        )
+        if not ok or not version.strip():
+            return
+        try:
+            engine = self._gitflow_engine()
+            branch = engine.start_release(version.strip())
+            self.statusBar().showMessage(f"Started release: {branch}", 5000)
+            self._refresh_sidebar()
+            self._refresh_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_finish_release(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        repo = pygit2.Repository(self._repo_path)
+        try:
+            engine = self._gitflow_engine()
+            prefix = engine._get_prefix("release")
+        except Exception:
+            prefix = "release/"
+        releases = [
+            n[len(prefix):] for n in repo.branches.local
+            if n.startswith(prefix)
+        ]
+        if not releases:
+            QMessageBox.information(
+                self, "Git Flow", "No release branches found."
+            )
+            return
+        version, ok = QInputDialog.getItem(
+            self, "Finish Release", "Select release:", releases, 0, False,
+        )
+        if not ok:
+            return
+        try:
+            engine = self._gitflow_engine()
+            result = engine.finish_release(version)
+            self.statusBar().showMessage(
+                f"Finished release: tagged {result['tag']}", 5000
+            )
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_start_hotfix(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Start Hotfix", "Hotfix name:",
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            engine = self._gitflow_engine()
+            branch = engine.start_hotfix(name.strip())
+            self.statusBar().showMessage(f"Started hotfix: {branch}", 5000)
+            self._refresh_sidebar()
+            self._refresh_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
+
+    @Slot()
+    def _on_gitflow_finish_hotfix(self):
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        repo = pygit2.Repository(self._repo_path)
+        try:
+            engine = self._gitflow_engine()
+            prefix = engine._get_prefix("hotfix")
+        except Exception:
+            prefix = "hotfix/"
+        hotfixes = [
+            n[len(prefix):] for n in repo.branches.local
+            if n.startswith(prefix)
+        ]
+        if not hotfixes:
+            QMessageBox.information(
+                self, "Git Flow", "No hotfix branches found."
+            )
+            return
+        name, ok = QInputDialog.getItem(
+            self, "Finish Hotfix", "Select hotfix:", hotfixes, 0, False,
+        )
+        if not ok:
+            return
+        try:
+            engine = self._gitflow_engine()
+            result = engine.finish_hotfix(name)
+            self.statusBar().showMessage(
+                f"Finished hotfix: tagged {result['tag']}", 5000
+            )
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+        except Exception as exc:
+            QMessageBox.warning(self, "Git Flow Error", str(exc))
 
     # ── Stash operations ──────────────────────────────────────────────
 
@@ -1400,21 +1771,20 @@ class MainWindow(QMainWindow):
 
         from PySide6.QtCore import QThreadPool
 
-        dialog = ProgressDialog("Fetching...", parent=self)
+        self._progress_widget.start("Fetching...")
         worker = FetchWorker(
             self._repo_path, username=username, password=password,
         )
-        worker.signals.progress.connect(dialog.update_progress)
-        worker.signals.message.connect(dialog.update_message)
-        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.progress.connect(self._progress_widget.update_progress)
+        worker.signals.message.connect(self._progress_widget.update_message)
+        worker.signals.finished.connect(self._progress_widget.on_finished)
         worker.signals.finished.connect(self._on_fetch_done)
-        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._progress_widget.on_error)
         worker.signals.error.connect(
             lambda msg, tb: self._on_remote_error(msg, tb, "fetch")
         )
-        dialog.rejected.connect(worker.cancel)
+        self._progress_widget.cancelled.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
-        dialog.show()
 
     @Slot(object)
     def _on_fetch_done(self, result: dict):
@@ -1499,21 +1869,20 @@ class MainWindow(QMainWindow):
 
         from PySide6.QtCore import QThreadPool
 
-        dialog = ProgressDialog("Pushing...", parent=self)
+        self._progress_widget.start("Pushing...")
         worker = PushWorker(
             self._repo_path, username=username, password=password,
         )
-        worker.signals.progress.connect(dialog.update_progress)
-        worker.signals.message.connect(dialog.update_message)
-        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.progress.connect(self._progress_widget.update_progress)
+        worker.signals.message.connect(self._progress_widget.update_message)
+        worker.signals.finished.connect(self._progress_widget.on_finished)
         worker.signals.finished.connect(self._on_push_done)
-        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._progress_widget.on_error)
         worker.signals.error.connect(
             lambda msg, tb: self._on_remote_error(msg, tb, "push")
         )
-        dialog.rejected.connect(worker.cancel)
+        self._progress_widget.cancelled.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
-        dialog.show()
 
     @Slot(object)
     def _on_push_done(self, result: dict):
@@ -1542,22 +1911,21 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QThreadPool
 
         label = "Rebasing..." if rebase else "Pulling..."
-        dialog = ProgressDialog(label, parent=self)
+        self._progress_widget.start(label)
         worker = PullWorker(
             self._repo_path, username=username, password=password,
             rebase=rebase,
         )
-        worker.signals.progress.connect(dialog.update_progress)
-        worker.signals.message.connect(dialog.update_message)
-        worker.signals.finished.connect(dialog.on_finished)
+        worker.signals.progress.connect(self._progress_widget.update_progress)
+        worker.signals.message.connect(self._progress_widget.update_message)
+        worker.signals.finished.connect(self._progress_widget.on_finished)
         worker.signals.finished.connect(self._on_pull_done)
-        worker.signals.error.connect(dialog.on_error)
+        worker.signals.error.connect(self._progress_widget.on_error)
         worker.signals.error.connect(
             lambda msg, tb: self._on_remote_error(msg, tb, "pull")
         )
-        dialog.rejected.connect(worker.cancel)
+        self._progress_widget.cancelled.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
-        dialog.show()
 
     @Slot(object)
     def _on_pull_done(self, result: dict):
@@ -1774,6 +2142,76 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Unstage lines failed: {exc}", 5000
             )
+
+    @Slot(object)
+    def _on_stage_selected_hunks(self, hunk_indices: list):
+        """Stage multiple selected hunks (in reverse order to avoid index shift)."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            for idx in hunk_indices:  # already reverse-sorted
+                engine.stage_hunk(file_path, idx)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Staged {len(hunk_indices)} hunk(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Stage selected hunks failed: {}", exc)
+            self.statusBar().showMessage(f"Stage hunks failed: {exc}", 5000)
+
+    @Slot(object)
+    def _on_unstage_selected_hunks(self, hunk_indices: list):
+        """Unstage multiple selected hunks."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            for idx in hunk_indices:
+                engine.unstage_hunk(file_path, idx)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Unstaged {len(hunk_indices)} hunk(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Unstage selected hunks failed: {}", exc)
+            self.statusBar().showMessage(f"Unstage hunks failed: {exc}", 5000)
+
+    @Slot(object)
+    def _on_discard_selected_hunks(self, hunk_indices: list):
+        """Discard multiple selected hunks."""
+        if not self._repo_path:
+            return
+        file_path = self._diff_viewer.current_file_path
+        if not file_path:
+            return
+        reply = QMessageBox.question(
+            self, "Discard Hunks",
+            f"Discard {len(hunk_indices)} selected hunk(s)? This cannot be undone.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StagingEngine(repo)
+            for idx in hunk_indices:
+                engine.discard_hunk(file_path, idx)
+            self._refresh_status()
+            self.statusBar().showMessage(
+                f"Discarded {len(hunk_indices)} hunk(s) from {file_path}", 3000
+            )
+        except Exception as exc:
+            logger.error("Discard selected hunks failed: {}", exc)
+            self.statusBar().showMessage(f"Discard hunks failed: {exc}", 5000)
 
     @Slot()
     def _on_stage_all(self):

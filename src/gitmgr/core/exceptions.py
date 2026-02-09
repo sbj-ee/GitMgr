@@ -58,3 +58,7 @@ class StashError(GitMgrError):
 
 class RebaseError(GitMgrError):
     """Raised when a rebase operation fails."""
+
+
+class GitFlowError(GitMgrError):
+    """Raised when a Git Flow operation fails."""

@@ -79,6 +79,76 @@ class TestSearch:
         assert results == []
 
 
+class TestCompareBranches:
+    def test_compare_same_branch_returns_empty(self, temp_repo_with_branches):
+        repo = pygit2.Repository(temp_repo_with_branches)
+        walker = LogWalker(repo)
+
+        a_only, b_only = walker.compare_branches("main", "feature")
+        # feature was created at same commit as main, so no difference
+        assert a_only == []
+        assert b_only == []
+
+    def test_compare_diverged_branches(self, temp_repo_with_branches):
+        repo = pygit2.Repository(temp_repo_with_branches)
+
+        # Add a commit on main
+        sig = pygit2.Signature("Test User", "test@example.com")
+        from pathlib import Path
+        extra = Path(repo.workdir) / "main_file.txt"
+        extra.write_text("on main\n")
+        repo.index.add("main_file.txt")
+        repo.index.write()
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", sig, sig, "Main commit", tree, [parent],
+        )
+
+        # Add a commit on feature
+        repo.checkout(repo.references["refs/heads/feature"])
+        repo.set_head("refs/heads/feature")
+        feat = Path(repo.workdir) / "feature_file.txt"
+        feat.write_text("on feature\n")
+        repo.index.add("feature_file.txt")
+        repo.index.write()
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/feature", sig, sig, "Feature commit", tree, [parent],
+        )
+
+        walker = LogWalker(repo)
+        a_only, b_only = walker.compare_branches("main", "feature")
+
+        assert len(a_only) == 1
+        assert a_only[0].summary == "Main commit"
+        assert len(b_only) == 1
+        assert b_only[0].summary == "Feature commit"
+
+    def test_compare_with_ahead_only(self, temp_repo_with_branches):
+        repo = pygit2.Repository(temp_repo_with_branches)
+
+        # Add a commit only on main
+        sig = pygit2.Signature("Test User", "test@example.com")
+        from pathlib import Path
+        extra = Path(repo.workdir) / "new.txt"
+        extra.write_text("new\n")
+        repo.index.add("new.txt")
+        repo.index.write()
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", sig, sig, "Ahead commit", tree, [parent],
+        )
+
+        walker = LogWalker(repo)
+        a_only, b_only = walker.compare_branches("main", "feature")
+
+        assert len(a_only) == 1
+        assert len(b_only) == 0
+
+
 class TestFileHistory:
     def test_file_history(self, temp_repo_with_files):
         repo = pygit2.Repository(temp_repo_with_files)

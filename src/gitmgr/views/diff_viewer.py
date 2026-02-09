@@ -139,6 +139,7 @@ class HunkWidget(QWidget):
     discard_clicked = Signal(int)  # hunk_index (discard hunk from workdir)
     lines_action_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
     discard_lines_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
+    hunk_toggled = Signal(int, bool)  # hunk_index, is_checked
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
                  parent=None, read_only: bool = False,
@@ -162,6 +163,16 @@ class HunkWidget(QWidget):
             "color: #0366d6; font-family: Menlo, Consolas, 'DejaVu Sans Mono'; font-size: 11px;"
         )
         header.addWidget(header_label)
+
+        # Hunk-level checkbox for batch selection
+        self._hunk_checkbox = None
+        if not read_only:
+            self._hunk_checkbox = QCheckBox()
+            self._hunk_checkbox.setFixedWidth(20)
+            self._hunk_checkbox.setToolTip("Select this hunk")
+            self._hunk_checkbox.toggled.connect(self._on_hunk_toggled)
+            header.addWidget(self._hunk_checkbox)
+
         header.addStretch()
 
         if not read_only:
@@ -388,6 +399,12 @@ class HunkWidget(QWidget):
         if selected:
             self.discard_lines_clicked.emit(self._hunk_index, selected)
 
+    def _on_hunk_toggled(self, checked: bool):
+        """Toggle all line checkboxes and emit hunk_toggled signal."""
+        for _, cb in self._line_checkboxes:
+            cb.setChecked(checked)
+        self.hunk_toggled.emit(self._hunk_index, checked)
+
 
 # ── Split (Side-by-Side) Hunk Widget ────────────────────────────────
 
@@ -553,6 +570,9 @@ class DiffViewer(QWidget):
     unstage_hunk_requested = Signal(int)
     discard_hunk_requested = Signal(int)
     stage_lines_requested = Signal(int, object)
+    stage_selected_hunks_requested = Signal(object)  # list[int] of hunk indices
+    unstage_selected_hunks_requested = Signal(object)
+    discard_selected_hunks_requested = Signal(object)
     unstage_lines_requested = Signal(int, object)
     discard_lines_requested = Signal(int, object)
 
@@ -564,6 +584,7 @@ class DiffViewer(QWidget):
         self._hunk_widgets: list[QWidget] = []
         self._current_hunk_idx: int = -1
         self._split_mode: bool = False
+        self._selected_hunks: set[int] = set()
         self._setup_ui()
 
     def set_read_only(self, read_only: bool):
@@ -614,6 +635,24 @@ class DiffViewer(QWidget):
         self._next_btn.setEnabled(False)
         nav.addWidget(self._next_btn)
 
+        # Batch action button for selected hunks
+        self._batch_btn = QPushButton("Stage Selected")
+        self._batch_btn.setFixedHeight(22)
+        self._batch_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._batch_btn.clicked.connect(self._on_batch_action)
+        self._batch_btn.hide()
+        nav.addWidget(self._batch_btn)
+
+        # Batch discard button (unstaged only)
+        self._batch_discard_btn = QPushButton("Discard Selected")
+        self._batch_discard_btn.setFixedHeight(22)
+        self._batch_discard_btn.setStyleSheet(
+            "font-size: 11px; padding: 0 8px; color: #d73a49;"
+        )
+        self._batch_discard_btn.clicked.connect(self._on_batch_discard)
+        self._batch_discard_btn.hide()
+        nav.addWidget(self._batch_discard_btn)
+
         layout.addLayout(nav)
 
         # Scrollable area for hunks
@@ -649,6 +688,14 @@ class DiffViewer(QWidget):
         """Display a file diff with per-hunk controls."""
         self._current_diff = diff
         self._is_staged_view = is_staged
+        self._selected_hunks.clear()
+        self._update_batch_buttons()
+
+        # Update batch button label
+        self._batch_btn.setText(
+            "Unstage Selected" if is_staged else "Stage Selected"
+        )
+        self._batch_discard_btn.setVisible(not is_staged and not self._read_only)
 
         path = diff.new_path or diff.old_path or "(unknown)"
         self._path_label.setText(path)
@@ -706,6 +753,10 @@ class DiffViewer(QWidget):
                             self.discard_lines_requested.emit
                         )
 
+            # Connect hunk selection checkbox
+            if not self._read_only and hasattr(widget, 'hunk_toggled'):
+                widget.hunk_toggled.connect(self._on_hunk_selection_changed)
+
             # Insert before the stretch
             self._hunk_layout.insertWidget(
                 self._hunk_layout.count() - 1, widget
@@ -719,8 +770,46 @@ class DiffViewer(QWidget):
         """Clear the diff display."""
         self._current_diff = None
         self._path_label.setText("")
+        self._selected_hunks.clear()
+        self._update_batch_buttons()
         self._clear_hunks()
         self._message_label.hide()
+
+    # ── Batch hunk selection ──────────────────────────────────────────
+
+    def _on_hunk_selection_changed(self, hunk_index: int, checked: bool):
+        """Track which hunks are selected for batch operations."""
+        if checked:
+            self._selected_hunks.add(hunk_index)
+        else:
+            self._selected_hunks.discard(hunk_index)
+        self._update_batch_buttons()
+
+    def _update_batch_buttons(self):
+        """Show/hide batch action buttons based on selection."""
+        has_selection = len(self._selected_hunks) > 0 and not self._read_only
+        self._batch_btn.setVisible(has_selection)
+        if not self._is_staged_view:
+            self._batch_discard_btn.setVisible(has_selection)
+        else:
+            self._batch_discard_btn.hide()
+
+    def _on_batch_action(self):
+        """Stage or unstage all selected hunks."""
+        if not self._selected_hunks:
+            return
+        indices = sorted(self._selected_hunks, reverse=True)
+        if self._is_staged_view:
+            self.unstage_selected_hunks_requested.emit(indices)
+        else:
+            self.stage_selected_hunks_requested.emit(indices)
+
+    def _on_batch_discard(self):
+        """Discard all selected hunks."""
+        if not self._selected_hunks:
+            return
+        indices = sorted(self._selected_hunks, reverse=True)
+        self.discard_selected_hunks_requested.emit(indices)
 
     def _clear_hunks(self):
         """Remove all hunk widgets."""

@@ -55,6 +55,7 @@ class Sidebar(QWidget):
     stash_drop_requested = Signal(int)
     stash_selected = Signal(int, str)  # (index, oid)
     submodule_update_requested = Signal(str)
+    branch_compare_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -250,6 +251,11 @@ class Sidebar(QWidget):
         if data and data.startswith("branch:"):
             branch_name = data[len("branch:"):]
             self.branch_checkout_requested.emit(branch_name)
+        elif data and data.startswith("stash:"):
+            parts = data.split(":", 2)
+            if len(parts) == 3:
+                stash_index = int(parts[1])
+                self.stash_pop_requested.emit(stash_index)
 
     @Slot()
     def _on_context_menu(self, pos):
@@ -282,6 +288,10 @@ class Sidebar(QWidget):
             merge_action = menu.addAction(f"Merge '{branch_name}' into current")
             merge_action.triggered.connect(
                 lambda: self.branch_merge_requested.emit(branch_name)
+            )
+            compare_action = menu.addAction(f"Compare '{branch_name}' with current")
+            compare_action.triggered.connect(
+                lambda: self.branch_compare_requested.emit(branch_name)
             )
             menu.addSeparator()
             delete_action = menu.addAction(f"Delete '{branch_name}'")

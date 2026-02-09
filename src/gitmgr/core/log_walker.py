@@ -157,6 +157,54 @@ class LogWalker:
 
         return results
 
+    def compare_branches(
+        self, branch_a: str, branch_b: str,
+    ) -> tuple[list[CommitInfo], list[CommitInfo]]:
+        """Get commits unique to each branch.
+
+        Returns (commits_in_a_only, commits_in_b_only).
+        """
+        # Resolve branch names to OIDs
+        try:
+            ref_a = self._repo.branches.get(branch_a)
+            if ref_a is None:
+                raise RepositoryError(f"Branch not found: {branch_a}")
+            oid_a = ref_a.target
+        except (KeyError, pygit2.GitError) as exc:
+            raise RepositoryError(f"Cannot resolve branch: {branch_a}") from exc
+
+        try:
+            ref_b = self._repo.branches.get(branch_b)
+            if ref_b is None:
+                raise RepositoryError(f"Branch not found: {branch_b}")
+            oid_b = ref_b.target
+        except (KeyError, pygit2.GitError) as exc:
+            raise RepositoryError(f"Cannot resolve branch: {branch_b}") from exc
+
+        merge_base = self._repo.merge_base(oid_a, oid_b)
+
+        # Commits in A not in B
+        a_only = []
+        walker_a = self._repo.walk(
+            oid_a, pygit2.GIT_SORT_TOPOLOGICAL | pygit2.GIT_SORT_TIME
+        )
+        if merge_base:
+            walker_a.hide(merge_base)
+        for commit in walker_a:
+            a_only.append(self._make_commit_info(commit))
+
+        # Commits in B not in A
+        b_only = []
+        walker_b = self._repo.walk(
+            oid_b, pygit2.GIT_SORT_TOPOLOGICAL | pygit2.GIT_SORT_TIME
+        )
+        if merge_base:
+            walker_b.hide(merge_base)
+        for commit in walker_b:
+            b_only.append(self._make_commit_info(commit))
+
+        return a_only, b_only
+
     def _commit_touches_file(self, commit: pygit2.Commit, path: str) -> bool:
         """Check if a commit modified the given file."""
         if not commit.parents:

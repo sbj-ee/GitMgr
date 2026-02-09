@@ -12,6 +12,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
+    QApplication,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -678,6 +679,11 @@ class WorkingCopyView(QWidget):
             reveal_action.triggered.connect(
                 lambda: self.reveal_in_history_requested.emit(entry.path)
             )
+            menu.addSeparator()
+            copy_path_action = menu.addAction("Copy File Path")
+            copy_path_action.triggered.connect(
+                lambda: QApplication.clipboard().setText(entry.path)
+            )
 
         menu.exec(widget.mapToGlobal(pos))
 
@@ -736,8 +742,36 @@ class WorkingCopyView(QWidget):
             reveal_action.triggered.connect(
                 lambda: self.reveal_in_history_requested.emit(entry.path)
             )
+            menu.addSeparator()
+            copy_path_action = menu.addAction("Copy File Path")
+            copy_path_action.triggered.connect(
+                lambda: QApplication.clipboard().setText(entry.path)
+            )
 
         menu.exec(widget.mapToGlobal(pos))
+
+    # ── Public API ────────────────────────────────────────────────────
+
+    def get_selected_file(self) -> str | None:
+        """Return the path of the currently selected file, or None."""
+        if self._tree_mode:
+            for tree in (self._unstaged_tree, self._staged_tree):
+                items = tree.selectedItems()
+                if items:
+                    entry = items[0].data(0, Qt.ItemDataRole.UserRole)
+                    if isinstance(entry, FileEntry):
+                        return entry.path
+        else:
+            for view, model, proxy in (
+                (self._unstaged_list, self._unstaged_model, self._unstaged_proxy),
+                (self._staged_list, self._staged_model, self._staged_proxy),
+            ):
+                indexes = view.selectionModel().selectedRows()
+                if indexes:
+                    entry = self._entry_from_proxy(indexes[0], model, proxy)
+                    if entry:
+                        return entry.path
+        return None
 
     # ── Properties ───────────────────────────────────────────────────
 

@@ -206,3 +206,31 @@ class SettingsManager:
     @snapshot_auto_cleanup_days.setter
     def snapshot_auto_cleanup_days(self, days: int):
         self._settings.setValue("snapshot/auto_cleanup_days", days)
+
+    # ── Diff Options ──────────────────────────────────────────────────
+
+    @property
+    def diff_ignore_whitespace(self) -> bool:
+        return self._settings.value("diff/ignore_whitespace", False, type=bool)
+
+    @diff_ignore_whitespace.setter
+    def diff_ignore_whitespace(self, ignore: bool):
+        self._settings.setValue("diff/ignore_whitespace", ignore)
+
+    @property
+    def diff_context_lines(self) -> int:
+        return int(self._settings.value("diff/context_lines", 3))
+
+    @diff_context_lines.setter
+    def diff_context_lines(self, lines: int):
+        self._settings.setValue("diff/context_lines", lines)
+
+    # ── External Editor ───────────────────────────────────────────────
+
+    @property
+    def external_editor(self) -> str:
+        return self._settings.value("tools/editor", "")
+
+    @external_editor.setter
+    def external_editor(self, editor: str):
+        self._settings.setValue("tools/editor", editor)

@@ -151,6 +151,90 @@ class BranchEngine:
             except pygit2.GitError as exc:
                 raise BranchError(f"Failed to delete '{name}': {exc}") from exc
 
+    def set_upstream(self, branch_name: str, upstream_ref: str = "") -> None:
+        """Set or clear the upstream tracking for a local branch.
+
+        Args:
+            branch_name: Local branch name.
+            upstream_ref: Remote ref (e.g. "origin/main") or "" to clear.
+
+        Raises:
+            BranchError: If branch or upstream doesn't exist.
+        """
+        with self._lock:
+            try:
+                branch = self._repo.branches[branch_name]
+            except KeyError:
+                raise BranchError(f"Branch not found: {branch_name}")
+
+            if upstream_ref:
+                try:
+                    remote_branch = self._repo.branches.remote[upstream_ref]
+                except KeyError:
+                    raise BranchError(
+                        f"Remote branch not found: {upstream_ref}"
+                    )
+                branch.upstream = remote_branch
+                logger.debug(
+                    "Set upstream for '{}' to '{}'", branch_name, upstream_ref,
+                )
+            else:
+                branch.upstream = None
+                logger.debug("Cleared upstream for '{}'", branch_name)
+
+    def checkout_remote_branch(
+        self, remote_ref: str, local_name: str | None = None,
+    ) -> BranchInfo:
+        """Create and checkout a local branch tracking a remote branch.
+
+        Args:
+            remote_ref: Full remote ref (e.g. "origin/feature").
+            local_name: Local branch name. Defaults to the branch part.
+
+        Returns:
+            BranchInfo for the new local branch.
+
+        Raises:
+            BranchError: If remote branch doesn't exist or local conflicts.
+        """
+        with self._lock:
+            parts = remote_ref.split("/", 1)
+            if len(parts) != 2:
+                raise BranchError(f"Invalid remote ref format: {remote_ref}")
+            remote_name, branch_name = parts
+
+            if local_name is None:
+                local_name = branch_name
+
+            try:
+                remote_branch = self._repo.branches.remote[remote_ref]
+            except KeyError:
+                raise BranchError(f"Remote branch not found: {remote_ref}")
+
+            try:
+                commit = self._repo.get(remote_branch.target)
+                local_branch = self._repo.branches.create(local_name, commit)
+                local_branch.upstream = remote_branch
+
+                ref = self._repo.references[f"refs/heads/{local_name}"]
+                self._repo.checkout(ref)
+                self._repo.set_head(ref.name)
+
+                logger.info(
+                    "Checked out '{}' as local '{}'", remote_ref, local_name,
+                )
+                return BranchInfo(
+                    name=local_name,
+                    is_head=True,
+                    is_remote=False,
+                    upstream=remote_ref,
+                    target_oid=str(local_branch.target),
+                )
+            except (pygit2.AlreadyExistsError, pygit2.GitError) as exc:
+                raise BranchError(
+                    f"Failed to checkout remote branch: {exc}"
+                ) from exc
+
     # ── Stale branch detection ────────────────────────────────────────
 
     def get_branch_last_commit_date(self, name: str) -> datetime.datetime:

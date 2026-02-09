@@ -124,6 +124,39 @@ class StashEngine:
                     f"Partial stash failed: {exc.stderr.strip()}"
                 ) from exc
 
+    def branch_from_stash(self, stash_index: int, branch_name: str) -> None:
+        """Create a branch from a stash and drop it.
+
+        Equivalent to ``git stash branch <name> stash@{N}``.
+
+        Args:
+            stash_index: Index of the stash.
+            branch_name: Name for the new branch.
+
+        Raises:
+            StashError: If the operation fails.
+        """
+        with self._lock:
+            try:
+                result = subprocess.run(
+                    [
+                        "git", "stash", "branch",
+                        branch_name, f"stash@{{{stash_index}}}",
+                    ],
+                    cwd=self._repo.workdir,
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                logger.info(
+                    "Created branch '{}' from stash@{{{}}}",
+                    branch_name, stash_index,
+                )
+            except subprocess.CalledProcessError as exc:
+                raise StashError(
+                    f"Branch from stash failed: {exc.stderr.strip()}"
+                ) from exc
+
     def drop(self, index: int = 0) -> None:
         """Drop a stash entry without applying it.
 

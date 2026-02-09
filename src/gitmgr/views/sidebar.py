@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QInputDialog,
     QLineEdit,
     QMenu,
     QTreeWidget,
@@ -90,7 +91,10 @@ class Sidebar(QWidget):
     tag_export_zip_requested = Signal(str)  # tag name
     branch_rename_requested = Signal(str)  # branch name
     branch_merge_drag_requested = Signal(str, str)  # source, target
-    branch_set_upstream_requested = Signal(str)  # branch name
+    branch_set_upstream_requested = Signal(str, str)  # branch_name, upstream_ref
+    tag_push_requested = Signal(str, str)  # tag_name, remote_name
+    remote_branch_checkout_requested = Signal(str)  # full remote ref
+    stash_branch_requested = Signal(int, str)  # stash_index, branch_name
     remote_add_requested = Signal(str, str)  # name, url
     remote_edit_requested = Signal(str, str)  # name, new_url
     remote_remove_requested = Signal(str)  # name
@@ -99,6 +103,8 @@ class Sidebar(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._remote_names: list[str] = []
+        self._remote_branch_refs: list[str] = []  # e.g. ["origin/main", ...]
         self._setup_ui()
 
     def _setup_ui(self):
@@ -229,12 +235,14 @@ class Sidebar(QWidget):
                 stale_map[sb.branch.name] = sb
 
         remote_groups: dict[str, list[BranchInfo]] = {}
+        self._remote_branch_refs = []
 
         for branch in branches:
             if branch.is_remote:
                 parts = branch.name.split("/", 1)
                 remote_name = parts[0] if len(parts) > 1 else "origin"
                 remote_groups.setdefault(remote_name, []).append(branch)
+                self._remote_branch_refs.append(branch.name)
             else:
                 item = QTreeWidgetItem(self._local_item, [branch.name])
                 item.setData(0, Qt.ItemDataRole.UserRole, f"branch:{branch.name}")
@@ -242,28 +250,39 @@ class Sidebar(QWidget):
                     font = item.font(0)
                     font.setBold(True)
                     item.setFont(0, font)
+
+                # Build tooltip
+                tip_parts = []
+                if branch.last_commit_message:
+                    tip_parts.append(branch.last_commit_message)
+                if branch.last_commit_date:
+                    tip_parts.append(branch.last_commit_date)
                 if branch.ahead or branch.behind:
-                    tooltip = []
+                    sync = []
                     if branch.ahead:
-                        tooltip.append(f"{branch.ahead} ahead")
+                        sync.append(f"\u2191{branch.ahead}")
                         item.setData(0, AHEAD_ROLE, branch.ahead)
                     if branch.behind:
-                        tooltip.append(f"{branch.behind} behind")
+                        sync.append(f"\u2193{branch.behind}")
                         item.setData(0, BEHIND_ROLE, branch.behind)
-                    item.setToolTip(0, ", ".join(tooltip))
+                    tip_parts.append(" ".join(sync))
+                if branch.upstream:
+                    tip_parts.append(f"Upstream: {branch.upstream}")
+                if tip_parts:
+                    item.setToolTip(0, "\n".join(tip_parts))
 
                 # Stale branch indicator
                 stale_info = stale_map.get(branch.name)
                 if stale_info:
                     item.setForeground(0, QColor("#8b949e"))
-                    parts = []
-                    parts.append(f"Stale: {stale_info.days_stale} days old")
+                    stale_parts = []
+                    stale_parts.append(f"Stale: {stale_info.days_stale} days old")
                     if stale_info.is_merged:
-                        parts.append("(merged)")
+                        stale_parts.append("(merged)")
                     existing_tip = item.toolTip(0)
                     if existing_tip:
-                        parts.insert(0, existing_tip)
-                    item.setToolTip(0, " | ".join(parts))
+                        stale_parts.insert(0, existing_tip)
+                    item.setToolTip(0, "\n".join(stale_parts))
 
         for remote_name, rbranches in remote_groups.items():
             group = QTreeWidgetItem(self._remote_branches_item, [remote_name])
@@ -280,6 +299,15 @@ class Sidebar(QWidget):
         for tag in tags:
             item = QTreeWidgetItem(self._tags_item, [tag.name])
             item.setData(0, Qt.ItemDataRole.UserRole, f"tag:{tag.name}")
+            # Tooltip
+            tip_parts = [f"Tag: {tag.name}"]
+            if tag.is_annotated and tag.message:
+                tip_parts.append(tag.message.strip())
+            if tag.tagger_name:
+                tip_parts.append(f"Tagger: {tag.tagger_name}")
+            if tag.tagger_date:
+                tip_parts.append(tag.tagger_date.strftime("%Y-%m-%d %H:%M"))
+            item.setToolTip(0, "\n".join(tip_parts))
 
     def _refresh_stashes(self, stashes: list[StashEntry]):
         while self._stashes_item.childCount():
@@ -290,14 +318,18 @@ class Sidebar(QWidget):
                 0, Qt.ItemDataRole.UserRole,
                 f"stash:{stash.index}:{stash.oid}",
             )
+            item.setToolTip(0, f"stash@{{{stash.index}}}: {stash.message}")
 
     def _refresh_remotes(self, remotes: list[RemoteInfo]):
         while self._remotes_item.childCount():
             self._remotes_item.removeChild(self._remotes_item.child(0))
+        self._remote_names = []
         for remote in remotes:
+            self._remote_names.append(remote.name)
             label = f"{remote.name} ({remote.url})"
             item = QTreeWidgetItem(self._remotes_item, [label])
             item.setData(0, Qt.ItemDataRole.UserRole, f"remote:{remote.name}")
+            item.setToolTip(0, f"URL: {remote.url}")
 
     def _refresh_submodules(self, submodules: list[SubmoduleInfo]):
         while self._submodules_item.childCount():
@@ -396,9 +428,19 @@ class Sidebar(QWidget):
                 lambda: self.show_branch_in_history.emit(branch_name)
             )
             menu.addSeparator()
-            upstream_action = menu.addAction("Set Upstream...")
-            upstream_action.triggered.connect(
-                lambda: self.branch_set_upstream_requested.emit(branch_name)
+            # Set Upstream submenu with remote branches
+            upstream_menu = menu.addMenu("Set Upstream")
+            for ref in self._remote_branch_refs:
+                action = upstream_menu.addAction(ref)
+                action.triggered.connect(
+                    lambda checked, b=branch_name, r=ref:
+                    self.branch_set_upstream_requested.emit(b, r)
+                )
+            upstream_menu.addSeparator()
+            clear_action = upstream_menu.addAction("(None)")
+            clear_action.triggered.connect(
+                lambda checked, b=branch_name:
+                self.branch_set_upstream_requested.emit(b, "")
             )
             rename_action = menu.addAction(f"Rename '{branch_name}'...")
             rename_action.triggered.connect(
@@ -424,6 +466,16 @@ class Sidebar(QWidget):
                 lambda: self.tag_delete_requested.emit(tag_name)
             )
             menu.addSeparator()
+            # Push to Remote submenu
+            if self._remote_names:
+                push_menu = menu.addMenu("Push to Remote")
+                for rname in self._remote_names:
+                    action = push_menu.addAction(rname)
+                    action.triggered.connect(
+                        lambda checked, t=tag_name, r=rname:
+                        self.tag_push_requested.emit(t, r)
+                    )
+                menu.addSeparator()
             export_zip_action = menu.addAction("Export as ZIP...")
             export_zip_action.triggered.connect(
                 lambda: self.tag_export_zip_requested.emit(tag_name)
@@ -451,6 +503,11 @@ class Sidebar(QWidget):
             drop_action.triggered.connect(
                 lambda: self.stash_drop_requested.emit(stash_index)
             )
+            menu.addSeparator()
+            branch_action = menu.addAction("Create Branch from Stash...")
+            branch_action.triggered.connect(
+                lambda checked, idx=stash_index: self._on_stash_branch_clicked(idx)
+            )
 
         elif data.startswith("remote_branch:"):
             full_name = data[len("remote_branch:"):]
@@ -458,6 +515,11 @@ class Sidebar(QWidget):
             parts = full_name.split("/", 1)
             if len(parts) == 2:
                 remote_name, branch_name = parts
+                checkout_action = menu.addAction("Checkout as New Local Branch...")
+                checkout_action.triggered.connect(
+                    lambda: self.remote_branch_checkout_requested.emit(full_name)
+                )
+                menu.addSeparator()
                 delete_rb_action = menu.addAction(f"Delete '{branch_name}' from '{remote_name}'")
                 delete_rb_action.triggered.connect(
                     lambda: self.remote_branch_delete_requested.emit(remote_name, branch_name)
@@ -511,6 +573,16 @@ class Sidebar(QWidget):
         dialog = RemoteDialog(self, mode="edit", name=name)
         if dialog.exec():
             self.remote_edit_requested.emit(name, dialog.remote_url())
+
+    def _on_stash_branch_clicked(self, stash_idx: int):
+        """Prompt for branch name and emit stash_branch_requested."""
+        name, ok = QInputDialog.getText(
+            self,
+            "Branch from Stash",
+            f"Branch name for stash@{{{stash_idx}}}:",
+        )
+        if ok and name:
+            self.stash_branch_requested.emit(stash_idx, name)
 
     @Slot(str)
     def _on_branch_filter_changed(self, text: str):

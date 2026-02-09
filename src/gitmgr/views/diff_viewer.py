@@ -655,6 +655,18 @@ class DiffViewer(QWidget):
         """Set read-only mode (hides stage/unstage buttons on hunks)."""
         self._read_only = read_only
 
+    def set_whitespace_ignore(self, ignore: bool):
+        """Set whitespace toggle state without emitting signal."""
+        self._ws_toggle.blockSignals(True)
+        self._ws_toggle.setChecked(ignore)
+        self._ws_toggle.blockSignals(False)
+
+    def set_context_lines(self, lines: int):
+        """Set context lines spinner without emitting signal."""
+        self._ctx_spinner.blockSignals(True)
+        self._ctx_spinner.setValue(lines)
+        self._ctx_spinner.blockSignals(False)
+
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

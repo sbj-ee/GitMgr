@@ -42,6 +42,7 @@ from gitmgr.core.repository import GitRepository
 from gitmgr.core.stash_ops import StashEngine
 from gitmgr.core.staging import StagingEngine
 from gitmgr.core.pullrequest_ops import PullRequestEngine
+from gitmgr.core.remote_ops import RemoteEngine
 from gitmgr.core.tag_ops import TagEngine
 from gitmgr.views.blame_view import BlameView
 from gitmgr.views.branch_comparison_view import BranchComparisonView
@@ -68,6 +69,7 @@ from gitmgr.workers.log_worker import LogWorker
 from gitmgr.workers.pull_worker import PullWorker
 from gitmgr.workers.pr_worker import PullRequestWorker
 from gitmgr.workers.push_worker import PushWorker
+from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.status_worker import StatusWorker
 
 
@@ -80,6 +82,13 @@ class MainWindow(QMainWindow):
         self._repo_path: Optional[str] = None
         self._repo: Optional[GitRepository] = None
         self._settings = QSettings()
+
+        # Diff viewer options state
+        self._settings_mgr = SettingsManager()
+        self._diff_ignore_ws: bool = self._settings_mgr.diff_ignore_whitespace
+        self._diff_context_lines: int = self._settings_mgr.diff_context_lines
+        self._current_diff_file: Optional[str] = None
+        self._current_diff_source: str = ""  # "unstaged"/"staged"/"commit:<oid>"
 
         # Tab state
         self._tab_states: list[dict] = []
@@ -172,6 +181,14 @@ class MainWindow(QMainWindow):
             self._on_delete_remote_branch
         )
         self._sidebar.remote_prune_requested.connect(self._on_prune_remote)
+        self._sidebar.branch_set_upstream_requested.connect(
+            self._on_set_branch_upstream
+        )
+        self._sidebar.tag_push_requested.connect(self._on_push_tag)
+        self._sidebar.remote_branch_checkout_requested.connect(
+            self._on_checkout_remote_branch
+        )
+        self._sidebar.stash_branch_requested.connect(self._on_stash_branch)
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
@@ -218,6 +235,7 @@ class MainWindow(QMainWindow):
             self._on_compare_commits
         )
         self._history_view.pickaxe_requested.connect(self._on_pickaxe_search)
+        self._history_view.filter_cleared.connect(self._on_history_filter_cleared)
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -300,6 +318,11 @@ class MainWindow(QMainWindow):
         self._diff_viewer.unstage_selected_hunks_requested.connect(self._on_unstage_selected_hunks)
         self._diff_viewer.discard_selected_hunks_requested.connect(self._on_discard_selected_hunks)
         self._diff_viewer.external_diff_requested.connect(self._on_external_diff)
+        self._diff_viewer.whitespace_toggled.connect(self._on_diff_whitespace_toggled)
+        self._diff_viewer.context_lines_changed.connect(self._on_diff_context_changed)
+        # Restore persisted diff options
+        self._diff_viewer.set_whitespace_ignore(self._diff_ignore_ws)
+        self._diff_viewer.set_context_lines(self._diff_context_lines)
         self._right_stack.addWidget(self._diff_viewer)  # page 0
 
         self._commit_detail = CommitDetailView()
@@ -449,6 +472,11 @@ class MainWindow(QMainWindow):
         self._pull_requests_action.setEnabled(False)
         self._pull_requests_action.triggered.connect(self._on_show_pull_requests)
         repo_menu.addAction(self._pull_requests_action)
+
+        self._stats_action = QAction("S&tatistics...", self)
+        self._stats_action.setEnabled(False)
+        self._stats_action.triggered.connect(self._on_show_statistics)
+        repo_menu.addAction(self._stats_action)
 
         repo_menu.addSeparator()
 
@@ -732,11 +760,15 @@ class MainWindow(QMainWindow):
             ),
             PaletteCommand(
                 "Stage All", "Stage all changes",
-                self._on_stage_all, "", category="Staging",
+                self._on_stage_all, "Ctrl+Shift+A", category="Staging",
             ),
             PaletteCommand(
                 "Unstage All", "Unstage all staged changes",
-                self._on_unstage_all, "", category="Staging",
+                self._on_unstage_all, "Ctrl+Shift+U", category="Staging",
+            ),
+            PaletteCommand(
+                "Discard All Changes", "Discard all uncommitted changes",
+                self._on_discard_all_changes, "Ctrl+Shift+D", category="Staging",
             ),
             PaletteCommand(
                 "Fetch", "Fetch from remote",
@@ -854,6 +886,14 @@ class MainWindow(QMainWindow):
                 "Sync", "Pull then push to remote",
                 self._on_sync, "Ctrl+Shift+Y", category="Remote",
             ),
+            PaletteCommand(
+                "Statistics", "Show repository statistics",
+                self._on_show_statistics, "", category="Repository",
+            ),
+            PaletteCommand(
+                "Open in Editor", "Open selected file in external editor",
+                self._on_open_in_editor, "Ctrl+E", category="File",
+            ),
         ])
 
         # Global shortcut
@@ -872,6 +912,20 @@ class MainWindow(QMainWindow):
 
         prev_tab_shortcut = QShortcut(QKeySequence("Ctrl+Shift+Tab"), self)
         prev_tab_shortcut.activated.connect(self._prev_tab)
+
+        # Staging shortcuts
+        stage_all_shortcut = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
+        stage_all_shortcut.activated.connect(self._on_stage_all)
+
+        unstage_all_shortcut = QShortcut(QKeySequence("Ctrl+Shift+U"), self)
+        unstage_all_shortcut.activated.connect(self._on_unstage_all)
+
+        discard_all_shortcut = QShortcut(QKeySequence("Ctrl+Shift+D"), self)
+        discard_all_shortcut.activated.connect(self._on_discard_all_changes)
+
+        # Open in editor
+        editor_shortcut = QShortcut(QKeySequence("Ctrl+E"), self)
+        editor_shortcut.activated.connect(self._on_open_in_editor)
 
     @Slot()
     def _close_current_tab(self):
@@ -1151,6 +1205,7 @@ class MainWindow(QMainWindow):
         self._compare_branches_action.setEnabled(True)
         self._apply_patch_action.setEnabled(True)
         self._pull_requests_action.setEnabled(True)
+        self._stats_action.setEnabled(True)
         self._gitflow_menu.setEnabled(True)
         self._branch_menu.setEnabled(True)
         self._remote_menu.setEnabled(True)
@@ -1194,10 +1249,16 @@ class MainWindow(QMainWindow):
         if not self._repo_path:
             return
 
+        # Track current diff state for refresh
+        self._current_diff_file = entry.path
+        self._current_diff_source = "staged" if entry.is_staged else "unstaged"
+
         from PySide6.QtCore import QThreadPool
 
         worker = DiffWorker(
-            self._repo_path, entry.path, is_staged=entry.is_staged
+            self._repo_path, entry.path, is_staged=entry.is_staged,
+            ignore_whitespace=self._diff_ignore_ws,
+            context_lines=self._diff_context_lines,
         )
         worker.signals.finished.connect(self._on_diff_loaded)
         worker.signals.error.connect(self._on_worker_error)
@@ -3436,7 +3497,13 @@ class MainWindow(QMainWindow):
         """Switch to history view filtered by file."""
         self._navigate_to_page(1)
         self._history_view.set_file_filter(path)
-        # TODO: Future - re-run LogWorker with file filter
+        # Load file-filtered history
+        if self._repo_path:
+            from PySide6.QtCore import QThreadPool
+            worker = LogWorker(self._repo_path, file_filter=path)
+            worker.signals.finished.connect(self._on_history_loaded)
+            worker.signals.error.connect(self._on_worker_error)
+            QThreadPool.globalInstance().start(worker)
 
     @Slot(str)
     def _on_show_branch_in_history(self, branch_name: str):
@@ -3845,3 +3912,214 @@ class MainWindow(QMainWindow):
             "inspired by Git Tower.\n\n"
             "Built with PySide6 and pygit2.",
         )
+
+    # ── TP15: Diff Viewer Options ────────────────────────────────────
+
+    @Slot(bool)
+    def _on_diff_whitespace_toggled(self, ignore: bool):
+        """Handle whitespace toggle in diff viewer."""
+        self._diff_ignore_ws = ignore
+        self._settings_mgr.diff_ignore_whitespace = ignore
+        self._refresh_current_diff()
+
+    @Slot(int)
+    def _on_diff_context_changed(self, lines: int):
+        """Handle context lines change in diff viewer."""
+        self._diff_context_lines = lines
+        self._settings_mgr.diff_context_lines = lines
+        self._refresh_current_diff()
+
+    def _refresh_current_diff(self):
+        """Re-run the current diff with updated options."""
+        if not self._repo_path or not self._current_diff_file:
+            return
+        if self._current_diff_source in ("unstaged", "staged"):
+            from PySide6.QtCore import QThreadPool
+            worker = DiffWorker(
+                self._repo_path, self._current_diff_file,
+                is_staged=(self._current_diff_source == "staged"),
+                ignore_whitespace=self._diff_ignore_ws,
+                context_lines=self._diff_context_lines,
+            )
+            worker.signals.finished.connect(self._on_diff_loaded)
+            worker.signals.error.connect(self._on_worker_error)
+            QThreadPool.globalInstance().start(worker)
+
+    # ── TP15: Set Branch Upstream ────────────────────────────────────
+
+    @Slot(str, str)
+    def _on_set_branch_upstream(self, branch_name: str, upstream_ref: str):
+        """Set or clear upstream for a branch."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.set_upstream(branch_name, upstream_ref)
+            self._refresh_sidebar()
+            if upstream_ref:
+                self.statusBar().showMessage(
+                    f"Set upstream for '{branch_name}' to '{upstream_ref}'", 5000
+                )
+            else:
+                self.statusBar().showMessage(
+                    f"Cleared upstream for '{branch_name}'", 5000
+                )
+        except Exception as exc:
+            logger.error("Set upstream failed: {}", exc)
+            QMessageBox.warning(self, "Set Upstream Failed", str(exc))
+
+    # ── TP15: Push Tag to Remote ─────────────────────────────────────
+
+    @Slot(str, str)
+    def _on_push_tag(self, tag_name: str, remote_name: str):
+        """Push a tag to a remote."""
+        if not self._repo_path:
+            return
+        try:
+            import subprocess
+            result = subprocess.run(
+                ["git", "push", remote_name, f"refs/tags/{tag_name}"],
+                cwd=self._repo_path,
+                capture_output=True, text=True, check=True,
+            )
+            self.statusBar().showMessage(
+                f"Pushed tag '{tag_name}' to '{remote_name}'", 5000
+            )
+        except subprocess.CalledProcessError as exc:
+            logger.error("Push tag failed: {}", exc.stderr)
+            QMessageBox.warning(
+                self, "Push Tag Failed", exc.stderr.strip() or str(exc)
+            )
+
+    # ── TP15: Checkout Remote Branch ─────────────────────────────────
+
+    @Slot(str)
+    def _on_checkout_remote_branch(self, remote_ref: str):
+        """Checkout a remote branch as a new local branch."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        # Default local name: strip remote prefix (e.g. "origin/feature" -> "feature")
+        parts = remote_ref.split("/", 1)
+        default_name = parts[1] if len(parts) > 1 else remote_ref
+        local_name, ok = QInputDialog.getText(
+            self, "Checkout Remote Branch",
+            f"Local branch name for '{remote_ref}':",
+            text=default_name,
+        )
+        if not ok or not local_name.strip():
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.checkout_remote_branch(remote_ref, local_name.strip())
+            self._repo = GitRepository(self._repo_path)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(
+                f"Checked out '{remote_ref}' as '{local_name.strip()}'", 5000
+            )
+        except Exception as exc:
+            logger.error("Checkout remote branch failed: {}", exc)
+            QMessageBox.warning(self, "Checkout Failed", str(exc))
+
+    # ── TP15: Branch from Stash ──────────────────────────────────────
+
+    @Slot(int, str)
+    def _on_stash_branch(self, stash_index: int, branch_name: str):
+        """Create a branch from a stash entry."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = StashEngine(repo)
+            engine.branch_from_stash(stash_index, branch_name)
+            self._repo = GitRepository(self._repo_path)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._refresh_history()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(
+                f"Created branch '{branch_name}' from stash@{{{stash_index}}}", 5000
+            )
+        except Exception as exc:
+            logger.error("Branch from stash failed: {}", exc)
+            QMessageBox.warning(self, "Branch from Stash Failed", str(exc))
+
+    # ── TP15: History Filter Cleared ─────────────────────────────────
+
+    @Slot()
+    def _on_history_filter_cleared(self):
+        """Reload full history when file filter is cleared."""
+        self._refresh_history()
+
+    # ── TP15: Repository Statistics ──────────────────────────────────
+
+    @Slot()
+    def _on_show_statistics(self):
+        """Show repository statistics dialog."""
+        if not self._repo_path:
+            return
+        try:
+            from gitmgr.core.stats_ops import StatsEngine
+            from gitmgr.views.repo_stats_dialog import RepoStatsDialog
+            repo = pygit2.Repository(self._repo_path)
+            engine = StatsEngine(repo)
+            stats = engine.compute_stats()
+            dialog = RepoStatsDialog(stats, parent=self)
+            dialog.exec()
+        except Exception as exc:
+            logger.error("Statistics failed: {}", exc)
+            QMessageBox.warning(self, "Statistics Error", str(exc))
+
+    # ── TP15: Discard All Changes ────────────────────────────────────
+
+    @Slot()
+    def _on_discard_all_changes(self):
+        """Discard all uncommitted changes after confirmation."""
+        if not self._repo_path:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Discard All Changes",
+            "This will discard ALL uncommitted changes in working copy.\n\n"
+            "This cannot be undone. Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            repo.checkout_head(
+                strategy=pygit2.GIT_CHECKOUT_FORCE
+            )
+            self._refresh_status()
+            self.statusBar().showMessage("Discarded all changes", 3000)
+        except Exception as exc:
+            logger.error("Discard all failed: {}", exc)
+            QMessageBox.warning(self, "Discard Failed", str(exc))
+
+    # ── TP15: Open in External Editor ────────────────────────────────
+
+    @Slot()
+    def _on_open_in_editor(self):
+        """Open the currently selected file in an external editor."""
+        if not self._repo_path:
+            return
+        selected = self._working_copy.get_selected_file()
+        if not selected:
+            self.statusBar().showMessage("No file selected", 2000)
+            return
+        try:
+            from gitmgr.core.editor_ops import open_in_editor
+            full_path = os.path.join(self._repo_path, selected)
+            editor = self._settings_mgr.external_editor or None
+            open_in_editor(full_path, editor=editor)
+            self.statusBar().showMessage(f"Opened {selected} in editor", 2000)
+        except RuntimeError as exc:
+            QMessageBox.warning(self, "Editor Error", str(exc))

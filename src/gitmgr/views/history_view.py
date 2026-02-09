@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QSortFilterProxyModel, QTimer, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -48,6 +49,7 @@ class HistoryView(QWidget):
     reset_requested = Signal(str, str)  # commit OID, mode (soft/mixed/hard)
     compare_commits_requested = Signal(str, str)  # oid_a, oid_b
     pickaxe_requested = Signal(str)  # search text
+    filter_cleared = Signal()  # file filter cleared
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -181,9 +183,28 @@ class HistoryView(QWidget):
         """Filter display to show only commits affecting this file, or clear."""
         self._file_filter = path
         if path:
-            self._header_label.setText(f"History: {path}")
+            self._header_label.setText(f"History \u2014 {path}")
+            self._header_label.setStyleSheet(
+                "font-weight: bold; padding: 4px; "
+                "background-color: #fff3cd; color: #856404;"
+            )
+            if not hasattr(self, "_clear_filter_btn"):
+                self._clear_filter_btn = QPushButton("Clear Filter")
+                self._clear_filter_btn.setFixedHeight(24)
+                self._clear_filter_btn.setStyleSheet("font-size: 11px;")
+                self._clear_filter_btn.clicked.connect(self._on_clear_file_filter)
+                self.layout().insertWidget(1, self._clear_filter_btn)
+            self._clear_filter_btn.show()
         else:
             self._header_label.setText("Commit History")
+            self._header_label.setStyleSheet("font-weight: bold; padding: 4px;")
+            if hasattr(self, "_clear_filter_btn"):
+                self._clear_filter_btn.hide()
+
+    def _on_clear_file_filter(self):
+        """Clear file filter and signal to reload full history."""
+        self.set_file_filter(None)
+        self.filter_cleared.emit()
 
     @Slot()
     def _on_row_clicked(self, index):
@@ -263,6 +284,16 @@ class HistoryView(QWidget):
         export_zip_action = menu.addAction("Export as ZIP Archive...")
         export_zip_action.triggered.connect(
             lambda: self.export_zip_requested.emit(commit.oid)
+        )
+
+        menu.addSeparator()
+        copy_sha_action = menu.addAction("Copy SHA")
+        copy_sha_action.triggered.connect(
+            lambda: QApplication.clipboard().setText(commit.oid)
+        )
+        copy_msg_action = menu.addAction("Copy Commit Message")
+        copy_msg_action.triggered.connect(
+            lambda: QApplication.clipboard().setText(commit.message.strip())
         )
 
         menu.exec(self._table.mapToGlobal(pos))

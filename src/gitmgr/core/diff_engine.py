@@ -86,6 +86,7 @@ class DiffEngine:
         self,
         oid_str: str,
         context_lines: int = 3,
+        ignore_whitespace: bool = False,
     ) -> list[DiffFileInfo]:
         """Diff a commit against its first parent.
 
@@ -96,6 +97,10 @@ class DiffEngine:
         if commit is None or not isinstance(commit, pygit2.Commit):
             raise RepositoryError(f"Commit not found: {oid_str}")
 
+        flags = 0
+        if ignore_whitespace:
+            flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
+
         if commit.parents:
             parent_tree = commit.parents[0].tree
         else:
@@ -103,11 +108,17 @@ class DiffEngine:
             parent_tree = self._repo.TreeBuilder().write()
             parent_tree = self._repo.get(parent_tree)
 
-        diff = parent_tree.diff_to_tree(commit.tree, context_lines=context_lines)
+        diff = parent_tree.diff_to_tree(
+            commit.tree, flags=flags, context_lines=context_lines,
+        )
         return self._diff_to_file_infos(diff)
 
     def diff_between_commits(
-        self, oid_a: str, oid_b: str
+        self,
+        oid_a: str,
+        oid_b: str,
+        context_lines: int = 3,
+        ignore_whitespace: bool = False,
     ) -> list[DiffFileInfo]:
         """Diff between two commits."""
         commit_a = self._repo.get(pygit2.Oid(hex=oid_a))
@@ -117,20 +128,40 @@ class DiffEngine:
         if not isinstance(commit_b, pygit2.Commit):
             raise RepositoryError(f"Commit not found: {oid_b}")
 
-        diff = commit_a.tree.diff_to_tree(commit_b.tree)
+        flags = 0
+        if ignore_whitespace:
+            flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
+
+        diff = commit_a.tree.diff_to_tree(
+            commit_b.tree, flags=flags, context_lines=context_lines,
+        )
         return self._diff_to_file_infos(diff)
 
-    def diff_file_workdir(self, path: str) -> Optional[DiffFileInfo]:
+    def diff_file_workdir(
+        self,
+        path: str,
+        ignore_whitespace: bool = False,
+        context_lines: int = 3,
+    ) -> Optional[DiffFileInfo]:
         """Get the working directory diff for a single file."""
-        all_diffs = self.diff_workdir()
+        all_diffs = self.diff_workdir(
+            ignore_whitespace=ignore_whitespace, context_lines=context_lines,
+        )
         for d in all_diffs:
             if d.new_path == path or d.old_path == path:
                 return d
         return None
 
-    def diff_file_staged(self, path: str) -> Optional[DiffFileInfo]:
+    def diff_file_staged(
+        self,
+        path: str,
+        ignore_whitespace: bool = False,
+        context_lines: int = 3,
+    ) -> Optional[DiffFileInfo]:
         """Get the staged diff for a single file."""
-        all_diffs = self.diff_staged()
+        all_diffs = self.diff_staged(
+            ignore_whitespace=ignore_whitespace, context_lines=context_lines,
+        )
         for d in all_diffs:
             if d.new_path == path or d.old_path == path:
                 return d

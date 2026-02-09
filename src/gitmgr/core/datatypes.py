@@ -84,6 +84,8 @@ class BranchInfo:
     ahead: int = 0
     behind: int = 0
     target_oid: str = ""
+    last_commit_message: Optional[str] = None
+    last_commit_date: Optional[str] = None
 
 
 @dataclass(frozen=True)

@@ -152,3 +152,50 @@ class TestDiffFile:
         result = engine.diff_file_staged("hello.txt")
         assert result is not None
         assert result.new_path == "hello.txt"
+
+
+class TestDiffStats:
+    """Tests for diff statistics (additions/deletions)."""
+
+    def test_modified_file_has_stats(self, temp_repo_with_files):
+        repo = pygit2.Repository(temp_repo_with_files)
+        engine = DiffEngine(repo)
+
+        diffs = engine.diff_workdir()
+        hello_diff = next(d for d in diffs if d.new_path == "hello.txt")
+        # Modified file: 1 line removed ("Hello, World!"), 1 line added ("Modified content")
+        assert hello_diff.additions > 0
+        assert hello_diff.deletions > 0
+
+    def test_added_file_has_only_additions(self, temp_repo_with_files):
+        repo = pygit2.Repository(temp_repo_with_files)
+        # Stage the new file so it shows as ADDED with hunks
+        repo.index.add("newfile.txt")
+        repo.index.write()
+
+        engine = DiffEngine(repo)
+        diffs = engine.diff_staged()
+        new_diff = next(d for d in diffs if d.new_path == "newfile.txt")
+        assert new_diff.additions > 0
+        assert new_diff.deletions == 0
+
+    def test_deleted_file_has_only_deletions(self, temp_repo_with_files):
+        (Path(temp_repo_with_files) / "hello.txt").unlink()
+
+        repo = pygit2.Repository(temp_repo_with_files)
+        engine = DiffEngine(repo)
+
+        diffs = engine.diff_workdir()
+        deleted = next(d for d in diffs if d.old_path == "hello.txt")
+        assert deleted.additions == 0
+        assert deleted.deletions > 0
+
+    def test_commit_diff_has_stats(self, temp_repo_with_files):
+        repo = pygit2.Repository(temp_repo_with_files)
+        engine = DiffEngine(repo)
+
+        head_oid = str(repo.head.target)
+        diffs = engine.diff_commit(head_oid)
+        # The commit added hello.txt
+        assert len(diffs) == 1
+        assert diffs[0].additions > 0

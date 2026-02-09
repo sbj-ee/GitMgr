@@ -117,6 +117,8 @@ class DiffFileInfo:
     status: FileStatus
     is_binary: bool = False
     hunks: list[DiffHunkInfo] = field(default_factory=list)
+    additions: int = 0
+    deletions: int = 0
 
 
 @dataclass(frozen=True)

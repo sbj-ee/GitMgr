@@ -20,12 +20,14 @@ class PullWorker(BaseWorker):
         remote_name: str = "origin",
         username: str | None = None,
         password: str | None = None,
+        rebase: bool = False,
     ):
         super().__init__()
         self._repo_path = repo_path
         self._remote_name = remote_name
         self._username = username
         self._password = password
+        self._rebase = rebase
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
@@ -36,6 +38,7 @@ class PullWorker(BaseWorker):
             message_cb=self._on_message,
             username=self._username,
             password=self._password,
+            rebase=self._rebase,
         )
 
     def _on_progress(self, received, total, bytes_transferred):

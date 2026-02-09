@@ -147,6 +147,13 @@ class DiffEngine:
                         )
                     )
 
+            additions = sum(
+                1 for h in hunks for ln in h.lines if ln.origin == "+"
+            )
+            deletions = sum(
+                1 for h in hunks for ln in h.lines if ln.origin == "-"
+            )
+
             files.append(
                 DiffFileInfo(
                     old_path=delta.old_file.path,
@@ -154,6 +161,8 @@ class DiffEngine:
                     status=status,
                     is_binary=delta.is_binary,
                     hunks=hunks,
+                    additions=additions,
+                    deletions=deletions,
                 )
             )
         return files

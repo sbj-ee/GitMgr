@@ -182,3 +182,93 @@ class TestPull:
 
         # Verify the file exists in working dir
         assert (Path(repo.workdir) / "new.txt").exists()
+
+    def test_pull_rebase_up_to_date(self, local_remote_pair):
+        local_path, _ = local_remote_pair
+        repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(repo)
+
+        engine.push()
+
+        result = engine.pull(rebase=True)
+        assert result["merge"] == "up_to_date"
+
+    def test_pull_rebase_fast_forward(self, local_remote_pair):
+        local_path, remote_path = local_remote_pair
+        repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(repo)
+
+        engine.push()
+
+        remote_repo = pygit2.Repository(remote_path)
+        remote_repo.set_head("refs/heads/main")
+
+        # Create commit via clone
+        clone_path = str(Path(local_path).parent / "clone_rebase_ff")
+        clone_repo = pygit2.clone_repository(remote_path, clone_path)
+        new_file = Path(clone_repo.workdir) / "rebase_ff.txt"
+        new_file.write_text("Rebase fast-forward\n")
+        clone_repo.index.add("rebase_ff.txt")
+        clone_repo.index.write()
+        sig = pygit2.Signature("Clone User", "clone@example.com")
+        tree = clone_repo.index.write_tree()
+        parent = clone_repo.head.target
+        clone_repo.create_commit(
+            "refs/heads/main", sig, sig, "Add rebase_ff.txt", tree, [parent]
+        )
+        clone_repo.remotes["origin"].push(["refs/heads/main:refs/heads/main"])
+
+        result = engine.pull(rebase=True)
+        assert result["merge"] == "fast_forward"
+        assert (Path(repo.workdir) / "rebase_ff.txt").exists()
+
+    def test_pull_rebase_diverged(self, local_remote_pair):
+        local_path, remote_path = local_remote_pair
+        repo = pygit2.Repository(local_path)
+        engine = RemoteEngine(repo)
+
+        # Push initial state to remote
+        engine.push()
+
+        remote_repo = pygit2.Repository(remote_path)
+        remote_repo.set_head("refs/heads/main")
+
+        # Create a remote commit via clone
+        clone_path = str(Path(local_path).parent / "clone_rebase_div")
+        clone_repo = pygit2.clone_repository(remote_path, clone_path)
+        remote_file = Path(clone_repo.workdir) / "remote_change.txt"
+        remote_file.write_text("Remote change\n")
+        clone_repo.index.add("remote_change.txt")
+        clone_repo.index.write()
+        sig = pygit2.Signature("Clone User", "clone@example.com")
+        tree = clone_repo.index.write_tree()
+        parent = clone_repo.head.target
+        clone_repo.create_commit(
+            "refs/heads/main", sig, sig, "Remote commit", tree, [parent]
+        )
+        clone_repo.remotes["origin"].push(["refs/heads/main:refs/heads/main"])
+
+        # Create a local commit (diverges from remote)
+        local_file = Path(repo.workdir) / "local_change.txt"
+        local_file.write_text("Local change\n")
+        repo.index.add("local_change.txt")
+        repo.index.write()
+        local_sig = pygit2.Signature("Local User", "local@example.com")
+        tree = repo.index.write_tree()
+        parent = repo.head.target
+        repo.create_commit(
+            "refs/heads/main", local_sig, local_sig, "Local commit", tree, [parent]
+        )
+
+        head_before = repo.head.target
+
+        result = engine.pull(rebase=True)
+        assert result["merge"] == "rebased"
+        assert result["replayed"] == 1
+
+        # Both files should exist
+        assert (Path(repo.workdir) / "remote_change.txt").exists()
+        assert (Path(repo.workdir) / "local_change.txt").exists()
+
+        # HEAD should have changed (rebased commit has different OID)
+        assert repo.head.target != head_before

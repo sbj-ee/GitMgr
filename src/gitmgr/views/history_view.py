@@ -115,6 +115,17 @@ class HistoryView(QWidget):
         desc_width = max(total - used, 200)
         header.resizeSection(COL_GRAPH, desc_width)
 
+    def select_commit_by_oid(self, oid: str) -> bool:
+        """Select and scroll to a commit by its OID. Returns True if found."""
+        for row, commit in enumerate(self._model.commits()):
+            if commit.oid == oid:
+                index = self._model.index(row, 0)
+                self._table.selectRow(row)
+                self._table.scrollTo(index)
+                self.commit_selected.emit(commit)
+                return True
+        return False
+
     @Slot()
     def _on_row_clicked(self, index):
         commit = self._model.commit_at(index.row())

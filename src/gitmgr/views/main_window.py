@@ -12,12 +12,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMenuBar,
     QMessageBox,
     QSplitter,
     QStackedWidget,
     QStatusBar,
     QToolBar,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -201,6 +203,7 @@ class MainWindow(QMainWindow):
         self._right_stack.addWidget(self._diff_viewer)  # page 0
 
         self._commit_detail = CommitDetailView()
+        self._commit_detail.parent_clicked.connect(self._on_parent_commit_clicked)
         self._right_stack.addWidget(self._commit_detail)  # page 1
 
         self._blame_view = BlameView()
@@ -339,10 +342,19 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
-        self._pull_action = QAction("Pull", self)
-        self._pull_action.setEnabled(False)
-        self._pull_action.triggered.connect(self._on_pull)
-        toolbar.addAction(self._pull_action)
+        # Pull button with merge/rebase dropdown
+        self._pull_btn = QToolButton(self)
+        self._pull_btn.setText("Pull")
+        self._pull_btn.setEnabled(False)
+        self._pull_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._pull_btn.clicked.connect(self._on_pull)
+        pull_menu = QMenu(self._pull_btn)
+        pull_merge_action = pull_menu.addAction("Pull (Merge)")
+        pull_merge_action.triggered.connect(self._on_pull)
+        pull_rebase_action = pull_menu.addAction("Pull (Rebase)")
+        pull_rebase_action.triggered.connect(self._on_pull_rebase)
+        self._pull_btn.setMenu(pull_menu)
+        toolbar.addWidget(self._pull_btn)
 
         self._push_action = QAction("Push", self)
         self._push_action.setEnabled(False)
@@ -435,8 +447,12 @@ class MainWindow(QMainWindow):
                 self._on_fetch, "", category="Remote",
             ),
             PaletteCommand(
-                "Pull", "Pull from remote",
+                "Pull", "Pull from remote (merge)",
                 self._on_pull, "", category="Remote",
+            ),
+            PaletteCommand(
+                "Pull (Rebase)", "Pull from remote with rebase",
+                self._on_pull_rebase, "", category="Remote",
             ),
             PaletteCommand(
                 "Push", "Push to remote",
@@ -555,7 +571,7 @@ class MainWindow(QMainWindow):
 
         # Enable toolbar actions
         self._commit_action.setEnabled(True)
-        self._pull_action.setEnabled(True)
+        self._pull_btn.setEnabled(True)
         self._push_action.setEnabled(True)
         self._fetch_action.setEnabled(True)
         self._branch_action.setEnabled(True)
@@ -667,6 +683,15 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 logger.debug("Commit diff failed: {}", exc)
         self._commit_detail.display_commit(commit, file_diffs=file_diffs)
+
+    @Slot(str)
+    def _on_parent_commit_clicked(self, oid: str):
+        """Navigate to a parent commit in the history view."""
+        self._center_stack.setCurrentIndex(1)  # Show history view
+        if not self._history_view.select_commit_by_oid(oid):
+            self.statusBar().showMessage(
+                "Parent commit not in current history view", 3000
+            )
 
     # ── Sidebar refresh ──────────────────────────────────────────────
 
@@ -1501,19 +1526,26 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_pull(self):
-        """Pull from the default remote."""
+        """Pull (merge) from the default remote."""
         self._do_pull()
 
-    def _do_pull(self, username=None, password=None):
+    @Slot()
+    def _on_pull_rebase(self):
+        """Pull (rebase) from the default remote."""
+        self._do_pull(rebase=True)
+
+    def _do_pull(self, username=None, password=None, rebase=False):
         """Execute pull, optionally with explicit credentials."""
         if not self._repo_path:
             return
 
         from PySide6.QtCore import QThreadPool
 
-        dialog = ProgressDialog("Pulling...", parent=self)
+        label = "Rebasing..." if rebase else "Pulling..."
+        dialog = ProgressDialog(label, parent=self)
         worker = PullWorker(
             self._repo_path, username=username, password=password,
+            rebase=rebase,
         )
         worker.signals.progress.connect(dialog.update_progress)
         worker.signals.message.connect(dialog.update_message)

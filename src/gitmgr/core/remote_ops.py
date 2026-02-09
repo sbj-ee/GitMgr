@@ -142,13 +142,17 @@ class RemoteEngine:
         message_cb: Optional[Callable[[str], None]] = None,
         username: Optional[str] = None,
         password: Optional[str] = None,
+        rebase: bool = False,
     ) -> dict:
-        """Pull from a remote (fetch + merge/fast-forward).
+        """Pull from a remote (fetch + merge/fast-forward/rebase).
 
         Args:
             remote_name: Name of the remote to pull from.
             progress_cb: Callback for transfer progress.
             message_cb: Callback for status messages.
+            username: Optional username for authentication.
+            password: Optional password for authentication.
+            rebase: If True, rebase local commits onto remote instead of merging.
 
         Returns:
             Dict with pull results.
@@ -161,7 +165,7 @@ class RemoteEngine:
             remote_name, progress_cb, message_cb, username, password
         )
 
-        # Step 2: Merge the tracking branch
+        # Step 2: Merge or rebase the tracking branch
         if self._repo.head_is_unborn:
             raise RemoteError("Cannot pull: HEAD is unborn")
 
@@ -175,9 +179,6 @@ class RemoteEngine:
                 f"No remote tracking branch: {remote_ref}"
             )
 
-        if message_cb:
-            message_cb("Merging...")
-
         merge_result, _ = self._repo.merge_analysis(remote_oid)
 
         if merge_result & pygit2.GIT_MERGE_ANALYSIS_UP_TO_DATE:
@@ -186,7 +187,7 @@ class RemoteEngine:
             return {**fetch_result, "merge": "up_to_date"}
 
         if merge_result & pygit2.GIT_MERGE_ANALYSIS_FASTFORWARD:
-            # Fast-forward merge
+            # Fast-forward (same for merge and rebase)
             with self._lock:
                 ref = self._repo.references.get(self._repo.head.name)
                 ref.set_target(remote_oid)
@@ -201,7 +202,14 @@ class RemoteEngine:
             return {**fetch_result, "merge": "fast_forward"}
 
         if merge_result & pygit2.GIT_MERGE_ANALYSIS_NORMAL:
+            if rebase:
+                return self._pull_rebase(
+                    fetch_result, remote_oid, remote_name, branch_name, message_cb
+                )
+
             # Regular merge
+            if message_cb:
+                message_cb("Merging...")
             with self._lock:
                 self._repo.merge(remote_oid)
 
@@ -239,6 +247,101 @@ class RemoteEngine:
             return {**fetch_result, "merge": "merge_commit"}
 
         raise RemoteError("Cannot merge: unexpected merge analysis result")
+
+    def _pull_rebase(
+        self,
+        fetch_result: dict,
+        remote_oid: pygit2.Oid,
+        remote_name: str,
+        branch_name: str,
+        message_cb: Optional[Callable[[str], None]] = None,
+    ) -> dict:
+        """Rebase local commits onto the remote tracking branch.
+
+        Uses merge_commits (cherry-pick approach) since pygit2 doesn't
+        expose the libgit2 rebase API directly.
+        """
+        if message_cb:
+            message_cb("Rebasing...")
+
+        head_oid = self._repo.head.target
+
+        with self._lock:
+            # Find the merge base
+            merge_base = self._repo.merge_base(head_oid, remote_oid)
+            if merge_base is None:
+                raise RemoteError("Cannot rebase: no common ancestor")
+
+            # Collect local commits to replay (from merge base to HEAD)
+            local_commits = []
+            walker = self._repo.walk(
+                head_oid, pygit2.GIT_SORT_TOPOLOGICAL | pygit2.GIT_SORT_REVERSE
+            )
+            walker.hide(merge_base)
+            for commit in walker:
+                local_commits.append(commit)
+
+            if not local_commits:
+                # No local commits to replay — just fast-forward
+                ref = self._repo.references.get(self._repo.head.name)
+                ref.set_target(remote_oid)
+                self._repo.head.set_target(remote_oid)
+                self._repo.checkout_head(
+                    strategy=pygit2.GIT_CHECKOUT_FORCE
+                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
+                )
+                if message_cb:
+                    message_cb("Fast-forwarded (no local commits)")
+                return {**fetch_result, "merge": "fast_forward"}
+
+            # Replay each local commit onto the remote tip
+            current_oid = remote_oid
+            sig = self._repo.default_signature
+
+            for commit in local_commits:
+                current_commit = self._repo.get(current_oid)
+                index = self._repo.merge_commits(current_commit, commit)
+
+                if index.conflicts:
+                    conflict_paths = []
+                    for entry in index.conflicts:
+                        for e in entry:
+                            if e is not None:
+                                conflict_paths.append(e.path)
+                                break
+                    raise RemoteError(
+                        f"Rebase conflict at {str(commit.id)[:8]}: "
+                        f"{', '.join(conflict_paths)}. "
+                        "Use merge instead, or resolve manually."
+                    )
+
+                tree_oid = index.write_tree(self._repo)
+                current_oid = self._repo.create_commit(
+                    None,  # Don't update any ref yet
+                    commit.author,
+                    sig,
+                    commit.message,
+                    tree_oid,
+                    [current_oid],
+                )
+
+            # Update HEAD to the rebased result
+            ref = self._repo.references.get(self._repo.head.name)
+            ref.set_target(current_oid)
+            self._repo.head.set_target(current_oid)
+            self._repo.checkout_head(
+                strategy=pygit2.GIT_CHECKOUT_FORCE
+                | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
+            )
+
+        replayed = len(local_commits)
+        if message_cb:
+            message_cb(f"Rebased ({replayed} commit(s) replayed)")
+        logger.info(
+            "Pull rebase {} commit(s) onto {}/{}",
+            replayed, remote_name, branch_name,
+        )
+        return {**fetch_result, "merge": "rebased", "replayed": replayed}
 
     def _make_callbacks(
         self,

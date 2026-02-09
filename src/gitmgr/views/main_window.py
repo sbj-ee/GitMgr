@@ -50,6 +50,7 @@ from gitmgr.views.history_view import HistoryView
 from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
+from gitmgr.views.welcome_view import WelcomeView
 from gitmgr.views.working_copy_view import WorkingCopyView
 from gitmgr.views.progress_dialog import ProgressDialog
 from gitmgr.workers.diff_worker import DiffWorker
@@ -87,6 +88,9 @@ class MainWindow(QMainWindow):
         self._setup_command_palette()
         self._restore_geometry()
         self._sync_theme_menu()
+
+        # Show welcome screen at startup
+        self._center_stack.setCurrentWidget(self._welcome_view)
 
         logger.info("MainWindow initialized")
 
@@ -167,6 +171,12 @@ class MainWindow(QMainWindow):
         self._rebase_view.rebase_requested.connect(self._on_execute_rebase)
         self._rebase_view.rebase_cancelled.connect(self._on_cancel_rebase)
         self._center_stack.addWidget(self._rebase_view)
+
+        # Welcome view (page 5) — shown when no repo is open
+        self._welcome_view = WelcomeView()
+        self._welcome_view.repo_selected.connect(self.open_repository)
+        self._welcome_view.open_requested.connect(self._on_open_repository)
+        self._center_stack.addWidget(self._welcome_view)
 
         center_layout.addWidget(self._center_stack, stretch=3)
 
@@ -523,6 +533,7 @@ class MainWindow(QMainWindow):
         self._repo_path = path
         self._repo = GitRepository(path)
         self._add_recent_repo(path)
+        self._welcome_view.refresh_recents()
         self._update_window_for_repo()
         self._refresh_status()
         self._refresh_history()

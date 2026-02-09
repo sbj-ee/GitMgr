@@ -20,7 +20,20 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
+from gitmgr.syntax.code_highlighter import syntax_highlight_line
 from gitmgr.syntax.diff_highlighter import DiffHighlighter
+
+
+def _syntax_hl(content: str, file_path: str) -> str | None:
+    """Attempt syntax highlighting for a line of code."""
+    if not file_path:
+        return None
+    try:
+        from gitmgr.utils.theme import current_theme
+        dark = current_theme() == "dark"
+    except Exception:
+        dark = False
+    return syntax_highlight_line(content, file_path, dark_mode=dark)
 
 
 # ── Word-level diff highlighting ─────────────────────────────────────
@@ -128,10 +141,12 @@ class HunkWidget(QWidget):
     discard_lines_clicked = Signal(int, object)  # hunk_index, set[int] of line indices
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
-                 parent=None, read_only: bool = False):
+                 parent=None, read_only: bool = False,
+                 file_path: str = ""):
         super().__init__(parent)
         self._hunk_index = hunk_index
         self._is_staged = is_staged
+        self._file_path = file_path
         self._line_checkboxes: list[tuple[int, QCheckBox]] = []
 
         layout = QVBoxLayout(self)
@@ -300,9 +315,16 @@ class HunkWidget(QWidget):
         cb.toggled.connect(self._update_lines_button)
         row_layout.addWidget(cb)
 
-        label = QLabel(f"{origin}{content}")
-        label.setFont(font)
-        label.setTextFormat(Qt.TextFormat.PlainText)
+        # Attempt syntax highlighting
+        highlighted = _syntax_hl(content, self._file_path)
+        if highlighted:
+            label = QLabel(f"{origin}{highlighted}")
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.RichText)
+        else:
+            label = QLabel(f"{origin}{content}")
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.PlainText)
 
         if origin == "+":
             label.setStyleSheet(
@@ -329,10 +351,19 @@ class HunkWidget(QWidget):
         spacer.setFixedWidth(20)
         row_layout.addWidget(spacer)
 
-        label = QLabel(text)
-        label.setFont(font)
-        label.setTextFormat(Qt.TextFormat.PlainText)
-        label.setStyleSheet("color: #6a737d; padding: 0 4px;")
+        # Strip leading space for highlighting, re-add it for display
+        raw = text[1:] if text.startswith(" ") else text
+        highlighted = _syntax_hl(raw, self._file_path)
+        if highlighted:
+            label = QLabel(f" {highlighted}")
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.RichText)
+            label.setStyleSheet("padding: 0 4px;")
+        else:
+            label = QLabel(text)
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setStyleSheet("color: #6a737d; padding: 0 4px;")
         row_layout.addWidget(label, stretch=1)
         return row
 
@@ -651,7 +682,8 @@ class DiffViewer(QWidget):
                         )
             else:
                 widget = HunkWidget(hunk, i, is_staged,
-                                    read_only=self._read_only)
+                                    read_only=self._read_only,
+                                    file_path=path)
                 if not self._read_only:
                     if is_staged:
                         widget.action_clicked.connect(

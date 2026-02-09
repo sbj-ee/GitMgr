@@ -128,6 +128,7 @@ class MainWindow(QMainWindow):
         self._working_copy.stage_all_requested.connect(self._on_stage_all)
         self._working_copy.unstage_all_requested.connect(self._on_unstage_all)
         self._working_copy.discard_file_requested.connect(self._on_discard_file)
+        self._working_copy.gitignore_requested.connect(self._on_add_to_gitignore)
         self._working_copy.blame_requested.connect(self._show_blame)
         self._working_copy.file_history_requested.connect(self._on_file_history)
         self._center_stack.addWidget(self._working_copy)
@@ -1101,6 +1102,33 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Discard failed: {}", exc)
             QMessageBox.warning(self, "Discard Failed", str(exc))
+
+    @Slot(str)
+    def _on_add_to_gitignore(self, path: str):
+        """Append a path to the repo's .gitignore file."""
+        if not self._repo_path:
+            return
+        try:
+            gitignore = os.path.join(self._repo_path, ".gitignore")
+            # Read existing content to avoid duplicates
+            existing = ""
+            if os.path.exists(gitignore):
+                with open(gitignore, "r") as f:
+                    existing = f.read()
+            if path in existing.splitlines():
+                self.statusBar().showMessage(
+                    f"'{path}' is already in .gitignore", 3000
+                )
+                return
+            with open(gitignore, "a") as f:
+                if existing and not existing.endswith("\n"):
+                    f.write("\n")
+                f.write(path + "\n")
+            self._refresh_status()
+            self.statusBar().showMessage(f"Added '{path}' to .gitignore", 3000)
+        except Exception as exc:
+            logger.error("Failed to update .gitignore: {}", exc)
+            QMessageBox.warning(self, "Error", str(exc))
 
     # ── File history ─────────────────────────────────────────────────
 

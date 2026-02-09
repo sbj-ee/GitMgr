@@ -36,6 +36,7 @@ class WorkingCopyView(QWidget):
     stage_all_requested = Signal()
     unstage_all_requested = Signal()
     discard_file_requested = Signal(str)
+    gitignore_requested = Signal(str)
     blame_requested = Signal(str)
     file_history_requested = Signal(str)
 
@@ -171,6 +172,10 @@ class WorkingCopyView(QWidget):
         discard_action = menu.addAction(f"Discard Changes '{entry.path}'")
         discard_action.triggered.connect(
             lambda: self.discard_file_requested.emit(entry.path)
+        )
+        gitignore_action = menu.addAction(f"Add '{entry.path}' to .gitignore")
+        gitignore_action.triggered.connect(
+            lambda: self.gitignore_requested.emit(entry.path)
         )
         menu.addSeparator()
         blame_action = menu.addAction(f"Blame '{entry.path}'")

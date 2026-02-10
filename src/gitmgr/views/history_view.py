@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from gitmgr.core.datatypes import CommitInfo, RefLabel
 from gitmgr.core.graph_builder import GraphBuilder
+from gitmgr.core.remote_url_parser import WebRepoInfo, commit_url, hosting_label
 from gitmgr.delegates.graph_delegate import GraphDelegate
 from gitmgr.models.commit_log_model import (
     COL_AUTHOR,
@@ -55,6 +56,7 @@ class HistoryView(QWidget):
         super().__init__(parent)
         self._file_filter: str | None = None
         self._all_commits: list[CommitInfo] = []
+        self._web_repo_info: WebRepoInfo | None = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -128,6 +130,10 @@ class HistoryView(QWidget):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
         layout.addWidget(self._table)
+
+    def set_web_repo_info(self, info: WebRepoInfo | None):
+        """Set web repo info for 'Open on GitHub' context menu items."""
+        self._web_repo_info = info
 
     @property
     def model(self) -> CommitLogModel:
@@ -295,6 +301,19 @@ class HistoryView(QWidget):
         copy_msg_action.triggered.connect(
             lambda: QApplication.clipboard().setText(commit.message.strip())
         )
+
+        # Open on GitHub/GitLab/Bitbucket
+        if self._web_repo_info:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            label = hosting_label(self._web_repo_info.host)
+            menu.addSeparator()
+            web_action = menu.addAction(f"Open on {label}")
+            url = commit_url(self._web_repo_info.base_url, commit.oid)
+            web_action.triggered.connect(
+                lambda: QDesktopServices.openUrl(QUrl(url))
+            )
 
         menu.exec(self._table.mapToGlobal(pos))
 

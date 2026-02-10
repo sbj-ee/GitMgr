@@ -180,7 +180,69 @@ class _GeneralTab(QWidget):
         self._merge_tool_combo.currentTextChanged.connect(self._on_merge_tool_changed)
         tools_form.addRow("Merge tool:", self._merge_tool_combo)
 
+        # External editor
+        self._editor_edit = QLineEdit()
+        self._editor_edit.setPlaceholderText("Auto-detect (code, subl, vim...)")
+        self._editor_edit.setText(self._settings.external_editor)
+        self._editor_edit.textChanged.connect(self._on_editor_changed)
+        detect_btn = QPushButton("Detect")
+        detect_btn.setFixedWidth(60)
+        detect_btn.clicked.connect(self._on_detect_editor)
+        editor_row = QHBoxLayout()
+        editor_row.addWidget(self._editor_edit)
+        editor_row.addWidget(detect_btn)
+        tools_form.addRow("Editor:", editor_row)
+
         layout.addWidget(tools_group)
+
+        # Pull / Diff section
+        pull_group = QGroupBox("Pull && Diff")
+        pull_form = QFormLayout(pull_group)
+
+        self._pull_combo = QComboBox()
+        self._pull_combo.addItems(["merge", "rebase", "ff-only"])
+        self._pull_combo.setCurrentText(self._settings.pull_strategy)
+        self._pull_combo.currentTextChanged.connect(self._on_pull_strategy_changed)
+        pull_form.addRow("Pull strategy:", self._pull_combo)
+
+        self._algo_combo = QComboBox()
+        self._algo_combo.addItems(["myers", "patience", "minimal", "histogram"])
+        self._algo_combo.setCurrentText(self._settings.diff_algorithm)
+        self._algo_combo.currentTextChanged.connect(self._on_diff_algo_changed)
+        pull_form.addRow("Diff algorithm:", self._algo_combo)
+
+        self._max_diff_spin = QSpinBox()
+        self._max_diff_spin.setRange(64, 10240)
+        self._max_diff_spin.setSuffix(" KB")
+        self._max_diff_spin.setValue(self._settings.max_diff_file_size_kb)
+        self._max_diff_spin.valueChanged.connect(self._on_max_diff_changed)
+        pull_form.addRow("Max diff file size:", self._max_diff_spin)
+
+        layout.addWidget(pull_group)
+
+        # Commit section
+        commit_group = QGroupBox("Commit")
+        commit_form = QFormLayout(commit_group)
+
+        self._gpg_check = QCheckBox("Sign commits with GPG")
+        self._gpg_check.setChecked(self._settings.gpg_sign_commits)
+        self._gpg_check.toggled.connect(self._on_gpg_toggled)
+        commit_form.addRow("", self._gpg_check)
+
+        self._gpg_key_edit = QLineEdit()
+        self._gpg_key_edit.setPlaceholderText("GPG Key ID")
+        self._gpg_key_edit.setText(self._settings.gpg_key_id)
+        self._gpg_key_edit.setEnabled(self._settings.gpg_sign_commits)
+        self._gpg_key_edit.textChanged.connect(self._on_gpg_key_changed)
+        commit_form.addRow("GPG Key ID:", self._gpg_key_edit)
+
+        self._subject_spin = QSpinBox()
+        self._subject_spin.setRange(50, 100)
+        self._subject_spin.setValue(self._settings.commit_subject_limit)
+        self._subject_spin.valueChanged.connect(self._on_subject_limit_changed)
+        commit_form.addRow("Subject line limit:", self._subject_spin)
+
+        layout.addWidget(commit_group)
 
         # Stale branch threshold
         stale_group = QGroupBox("Stale Branches")
@@ -192,6 +254,15 @@ class _GeneralTab(QWidget):
         self._stale_spin.valueChanged.connect(self._on_stale_changed)
         stale_form.addRow("Consider stale after:", self._stale_spin)
         layout.addWidget(stale_group)
+
+        # Safety
+        safety_group = QGroupBox("Safety")
+        safety_form = QFormLayout(safety_group)
+        self._confirm_check = QCheckBox("Confirm destructive operations")
+        self._confirm_check.setChecked(self._settings.confirm_destructive_ops)
+        self._confirm_check.toggled.connect(self._on_confirm_changed)
+        safety_form.addRow("", self._confirm_check)
+        layout.addWidget(safety_group)
 
         layout.addStretch()
 
@@ -230,6 +301,54 @@ class _GeneralTab(QWidget):
     def _on_merge_tool_changed(self, tool: str):
         val = "" if tool == "(None)" else tool
         self._settings.external_merge_tool = val
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_editor_changed(self, editor: str):
+        self._settings.external_editor = editor
+        self.setting_changed.emit()
+
+    @Slot()
+    def _on_detect_editor(self):
+        from gitmgr.core.editor_ops import detect_editor
+        editor = detect_editor()
+        if editor:
+            self._editor_edit.setText(editor)
+
+    @Slot(str)
+    def _on_pull_strategy_changed(self, strategy: str):
+        self._settings.pull_strategy = strategy
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_diff_algo_changed(self, algo: str):
+        self._settings.diff_algorithm = algo
+        self.setting_changed.emit()
+
+    @Slot(int)
+    def _on_max_diff_changed(self, size: int):
+        self._settings.max_diff_file_size_kb = size
+        self.setting_changed.emit()
+
+    @Slot(bool)
+    def _on_gpg_toggled(self, checked: bool):
+        self._settings.gpg_sign_commits = checked
+        self._gpg_key_edit.setEnabled(checked)
+        self.setting_changed.emit()
+
+    @Slot(str)
+    def _on_gpg_key_changed(self, key_id: str):
+        self._settings.gpg_key_id = key_id
+        self.setting_changed.emit()
+
+    @Slot(int)
+    def _on_subject_limit_changed(self, limit: int):
+        self._settings.commit_subject_limit = limit
+        self.setting_changed.emit()
+
+    @Slot(bool)
+    def _on_confirm_changed(self, confirm: bool):
+        self._settings.confirm_destructive_ops = confirm
         self.setting_changed.emit()
 
     @Slot(int)

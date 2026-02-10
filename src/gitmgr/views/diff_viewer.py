@@ -639,6 +639,7 @@ class DiffViewer(QWidget):
     external_diff_requested = Signal()
     whitespace_toggled = Signal(bool)
     context_lines_changed = Signal(int)
+    word_wrap_toggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -649,6 +650,7 @@ class DiffViewer(QWidget):
         self._current_hunk_idx: int = -1
         self._split_mode: bool = False
         self._selected_hunks: set[int] = set()
+        self._word_wrap: bool = False
         self._setup_ui()
 
     def set_read_only(self, read_only: bool):
@@ -666,6 +668,54 @@ class DiffViewer(QWidget):
         self._ctx_spinner.blockSignals(True)
         self._ctx_spinner.setValue(lines)
         self._ctx_spinner.blockSignals(False)
+
+    def set_word_wrap(self, wrap: bool):
+        """Set word wrap state without emitting signal."""
+        self._wrap_btn.blockSignals(True)
+        self._wrap_btn.setChecked(wrap)
+        self._wrap_btn.blockSignals(False)
+        self._word_wrap = wrap
+        self._scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff if wrap
+            else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        # Re-display current diff to apply word wrap to all labels
+        if self._current_diff:
+            self.display_diff(self._current_diff, self._is_staged_view)
+
+    def keyPressEvent(self, event):
+        """Handle keyboard shortcuts for hunk navigation and actions."""
+        key = event.key()
+        if key == Qt.Key.Key_N and not event.modifiers():
+            self._on_next_hunk()
+        elif key == Qt.Key.Key_N and event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self._on_prev_hunk()
+        elif key == Qt.Key.Key_S and not event.modifiers():
+            self._on_stage_current_hunk()
+        elif key == Qt.Key.Key_D and not event.modifiers():
+            self._on_discard_current_hunk()
+        else:
+            super().keyPressEvent(event)
+
+    def _on_stage_current_hunk(self):
+        """Stage or unstage the current hunk via keyboard shortcut."""
+        if self._current_hunk_idx < 0 or self._read_only:
+            return
+        if self._current_hunk_idx >= len(self._hunk_widgets):
+            return
+        if self._is_staged_view:
+            self.unstage_hunk_requested.emit(self._current_hunk_idx)
+        else:
+            self.stage_hunk_requested.emit(self._current_hunk_idx)
+
+    def _on_discard_current_hunk(self):
+        """Discard the current hunk via keyboard shortcut (unstaged only)."""
+        if self._current_hunk_idx < 0 or self._read_only:
+            return
+        if self._current_hunk_idx >= len(self._hunk_widgets):
+            return
+        if not self._is_staged_view:
+            self.discard_hunk_requested.emit(self._current_hunk_idx)
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -761,6 +811,16 @@ class DiffViewer(QWidget):
         self._ctx_spinner.valueChanged.connect(self.context_lines_changed)
         nav.addWidget(self._ctx_spinner)
 
+        # Word wrap toggle
+        self._wrap_btn = QPushButton("Wrap")
+        self._wrap_btn.setFixedHeight(22)
+        self._wrap_btn.setFixedWidth(42)
+        self._wrap_btn.setCheckable(True)
+        self._wrap_btn.setStyleSheet("font-size: 11px;")
+        self._wrap_btn.setToolTip("Toggle word wrap")
+        self._wrap_btn.toggled.connect(self.word_wrap_toggled)
+        nav.addWidget(self._wrap_btn)
+
         layout.addLayout(nav)
 
         # Scrollable area for hunks
@@ -784,6 +844,9 @@ class DiffViewer(QWidget):
         self._message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._message_label.hide()
         layout.addWidget(self._message_label)
+
+        # Accept keyboard focus for shortcut keys
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def _toggle_split_mode(self):
         """Toggle between unified and split diff view."""

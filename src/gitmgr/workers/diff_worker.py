@@ -1,11 +1,13 @@
 """Background worker for computing file diffs."""
 
+import os
 from typing import Optional
 
 import pygit2
 
-from gitmgr.core.datatypes import DiffFileInfo
+from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo, FileStatus
 from gitmgr.core.diff_engine import DiffEngine
+from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.base_worker import BaseWorker
 
 
@@ -33,7 +35,34 @@ class DiffWorker(BaseWorker):
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
-        engine = DiffEngine(repo)
+
+        # Check file size against limit
+        settings = SettingsManager()
+        max_kb = settings.max_diff_file_size_kb
+        full_path = os.path.join(repo.workdir, self._file_path)
+        if os.path.isfile(full_path):
+            size_kb = os.path.getsize(full_path) // 1024
+            if size_kb > max_kb:
+                placeholder = DiffFileInfo(
+                    old_path=self._file_path,
+                    new_path=self._file_path,
+                    status=FileStatus.MODIFIED,
+                    is_binary=True,
+                    hunks=[],
+                    additions=0,
+                    deletions=0,
+                )
+                return {
+                    "diff": placeholder,
+                    "path": self._file_path,
+                    "is_staged": self._is_staged,
+                    "too_large": True,
+                    "size_kb": size_kb,
+                    "limit_kb": max_kb,
+                }
+
+        algo = settings.diff_algorithm
+        engine = DiffEngine(repo, diff_algorithm=algo)
 
         if self._is_staged:
             diff = engine.diff_file_staged(

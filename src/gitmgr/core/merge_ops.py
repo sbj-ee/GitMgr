@@ -160,6 +160,24 @@ class MergeEngine:
 
         return conflicts
 
+    def resolve_all_ours(self, paths: list[str]) -> None:
+        """Resolve all conflicts using 'ours' version."""
+        for path in paths:
+            conflicts = self.get_conflicts()
+            for c in conflicts:
+                if c["path"] == path and c["ours"] is not None:
+                    self.resolve_conflict(path, c["ours"])
+                    break
+
+    def resolve_all_theirs(self, paths: list[str]) -> None:
+        """Resolve all conflicts using 'theirs' version."""
+        for path in paths:
+            conflicts = self.get_conflicts()
+            for c in conflicts:
+                if c["path"] == path and c["theirs"] is not None:
+                    self.resolve_conflict(path, c["theirs"])
+                    break
+
     def resolve_conflict(self, path: str, content: bytes) -> None:
         """Mark a conflict as resolved by writing the resolved content.
 

@@ -73,7 +73,8 @@ class CommitPanel(QWidget):
         layout.addWidget(self._message_edit)
 
         # Character counter for subject line
-        self._char_counter = QLabel("0/50")
+        self._subject_limit = SettingsManager().commit_subject_limit
+        self._char_counter = QLabel(f"0/{self._subject_limit}")
         self._char_counter.setAlignment(Qt.AlignmentFlag.AlignRight)
         self._char_counter.setStyleSheet("color: #28a745; font-size: 11px;")
         layout.addWidget(self._char_counter)
@@ -164,10 +165,11 @@ class CommitPanel(QWidget):
         # Update subject line character counter
         first_line = text.split("\n")[0]
         count = len(first_line)
-        self._char_counter.setText(f"{count}/50")
-        if count <= 50:
+        limit = self._subject_limit
+        self._char_counter.setText(f"{count}/{limit}")
+        if count <= limit:
             color = "#28a745"
-        elif count <= 72:
+        elif count <= limit + 22:
             color = "#e8a230"
         else:
             color = "#d73a49"

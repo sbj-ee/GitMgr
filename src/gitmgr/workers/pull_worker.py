@@ -20,7 +20,7 @@ class PullWorker(BaseWorker):
         remote_name: str = "origin",
         username: str | None = None,
         password: str | None = None,
-        rebase: bool = False,
+        rebase: bool | None = None,
         preferred_ssh_key: str | None = None,
     ):
         super().__init__()
@@ -34,13 +34,21 @@ class PullWorker(BaseWorker):
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
         engine = RemoteEngine(repo)
+
+        # Determine rebase flag from settings if not explicitly set
+        rebase = self._rebase
+        if rebase is None:
+            from gitmgr.utils.settings import SettingsManager
+            strategy = SettingsManager().pull_strategy
+            rebase = strategy == "rebase"
+
         return engine.pull(
             remote_name=self._remote_name,
             progress_cb=self._on_progress,
             message_cb=self._on_message,
             username=self._username,
             password=self._password,
-            rebase=self._rebase,
+            rebase=rebase,
             preferred_ssh_key=self._preferred_ssh_key,
         )
 

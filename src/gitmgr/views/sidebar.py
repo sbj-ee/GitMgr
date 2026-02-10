@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from gitmgr.core.datatypes import (
     BranchInfo, RemoteInfo, StaleBranchInfo, StashEntry, SubmoduleInfo, TagInfo,
 )
+from gitmgr.core.remote_url_parser import WebRepoInfo, branch_url, hosting_label
 from gitmgr.delegates.sidebar_delegate import (
     AHEAD_ROLE,
     BEHIND_ROLE,
@@ -84,6 +85,10 @@ class Sidebar(QWidget):
     stash_drop_requested = Signal(int)
     stash_selected = Signal(int, str)  # (index, oid)
     submodule_update_requested = Signal(str)
+    submodule_deinit_requested = Signal(str)
+    submodule_recursive_update_requested = Signal(str)
+    worktree_open_requested = Signal(str)
+    worktree_remove_requested = Signal(str)
     branch_compare_requested = Signal(str)
     pull_requests_clicked = Signal()
     delete_stale_branches_requested = Signal()
@@ -105,7 +110,12 @@ class Sidebar(QWidget):
         super().__init__(parent)
         self._remote_names: list[str] = []
         self._remote_branch_refs: list[str] = []  # e.g. ["origin/main", ...]
+        self._web_repo_info: WebRepoInfo | None = None
         self._setup_ui()
+
+    def set_web_repo_info(self, info: WebRepoInfo | None):
+        """Set web repo info for 'Open on GitHub' context menu items."""
+        self._web_repo_info = info
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -180,6 +190,12 @@ class Sidebar(QWidget):
         )
         self._stashes_item.setFont(0, font)
 
+        self._worktrees_item = QTreeWidgetItem(self._tree, ["\u2394 WORKTREES"])
+        self._worktrees_item.setFlags(
+            self._worktrees_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
+        )
+        self._worktrees_item.setFont(0, font)
+
         self._remotes_item = QTreeWidgetItem(self._tree, ["\u2601 REMOTES"])
         self._remotes_item.setFlags(
             self._remotes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
@@ -211,6 +227,7 @@ class Sidebar(QWidget):
         self._refresh_branches(branches, head_branch, stale_branches or [])
         self._refresh_tags(tags)
         self._refresh_stashes(stashes)
+        self._refresh_worktrees()
         self._refresh_remotes(remotes)
         self._refresh_submodules(submodules or [])
 
@@ -319,6 +336,31 @@ class Sidebar(QWidget):
                 f"stash:{stash.index}:{stash.oid}",
             )
             item.setToolTip(0, f"stash@{{{stash.index}}}: {stash.message}")
+
+    def _refresh_worktrees(self):
+        """Refresh the worktrees section using WorktreeEngine."""
+        while self._worktrees_item.childCount():
+            self._worktrees_item.removeChild(self._worktrees_item.child(0))
+        try:
+            from gitmgr.core.worktree_ops import WorktreeEngine
+            # Get repo path from parent window if available
+            main_win = self.window()
+            repo_path = getattr(main_win, '_repo_path', None)
+            if repo_path is None:
+                return
+            engine = WorktreeEngine(repo_path)
+            worktrees = engine.list_worktrees()
+            for wt in worktrees:
+                label = wt.branch if wt.branch else "(detached)"
+                if wt.is_locked:
+                    label += " [locked]"
+                item = QTreeWidgetItem(self._worktrees_item, [label])
+                item.setData(
+                    0, Qt.ItemDataRole.UserRole, f"worktree:{wt.path}"
+                )
+                item.setToolTip(0, wt.path)
+        except Exception:
+            pass  # Worktree listing may fail; silently ignore
 
     def _refresh_remotes(self, remotes: list[RemoteInfo]):
         while self._remotes_item.childCount():
@@ -450,6 +492,18 @@ class Sidebar(QWidget):
             copy_action.triggered.connect(
                 lambda: QApplication.clipboard().setText(branch_name)
             )
+            # Open on GitHub/GitLab/Bitbucket
+            if self._web_repo_info:
+                from PySide6.QtCore import QUrl
+                from PySide6.QtGui import QDesktopServices
+
+                lbl = hosting_label(self._web_repo_info.host)
+                web_action = menu.addAction(f"Open on {lbl}")
+                url = branch_url(self._web_repo_info.base_url, branch_name)
+                web_action.triggered.connect(
+                    lambda: QDesktopServices.openUrl(QUrl(url))
+                )
+            menu.addSeparator()
             delete_action = menu.addAction(f"Delete '{branch_name}'")
             delete_action.triggered.connect(
                 lambda: self.branch_delete_requested.emit(branch_name)
@@ -541,11 +595,32 @@ class Sidebar(QWidget):
                 lambda: self.remote_remove_requested.emit(remote_name)
             )
 
+        elif data.startswith("worktree:"):
+            wt_path = data[len("worktree:"):]
+            open_action = menu.addAction("Open in New Window")
+            open_action.triggered.connect(
+                lambda: self.worktree_open_requested.emit(wt_path)
+            )
+            menu.addSeparator()
+            remove_action = menu.addAction("Remove Worktree")
+            remove_action.triggered.connect(
+                lambda: self.worktree_remove_requested.emit(wt_path)
+            )
+
         elif data.startswith("submodule:"):
             sub_name = data[len("submodule:"):]
             update_action = menu.addAction(f"Update '{sub_name}'")
             update_action.triggered.connect(
                 lambda: self.submodule_update_requested.emit(sub_name)
+            )
+            recursive_action = menu.addAction(f"Update (Recursive) '{sub_name}'")
+            recursive_action.triggered.connect(
+                lambda: self.submodule_recursive_update_requested.emit(sub_name)
+            )
+            menu.addSeparator()
+            deinit_action = menu.addAction(f"Deinit '{sub_name}'")
+            deinit_action.triggered.connect(
+                lambda: self.submodule_deinit_requested.emit(sub_name)
             )
 
         if menu.actions():

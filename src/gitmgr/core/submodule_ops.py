@@ -6,6 +6,7 @@ Lists and updates Git submodules within a repository.
 from __future__ import annotations
 
 import os
+import subprocess
 import threading
 
 import pygit2
@@ -73,22 +74,64 @@ class SubmoduleEngine:
                     f"Failed to init submodule '{name}': {exc}"
                 ) from exc
 
-    def update_submodule(self, name: str, init: bool = True) -> None:
+    def deinit_submodule(self, name: str, force: bool = False) -> None:
+        """Deinit a submodule, removing its working directory.
+
+        Args:
+            name: The submodule name.
+            force: If True, force deinit even with local changes.
+
+        Raises:
+            RepositoryError: If deinit fails.
+        """
+        cmd = ["git", "submodule", "deinit"]
+        if force:
+            cmd.append("-f")
+        cmd.append(name)
+        result = subprocess.run(
+            cmd, cwd=self._repo.workdir,
+            capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode != 0:
+            raise RepositoryError(
+                f"Failed to deinit submodule '{name}': {result.stderr.strip()}"
+            )
+        logger.info("Deinitialized submodule: {}", name)
+
+    def update_submodule(self, name: str, init: bool = True, recursive: bool = False) -> None:
         """Update a submodule (fetch + checkout).
 
         Args:
             name: The submodule name.
             init: Whether to initialize if not already done.
+            recursive: Whether to recursively update nested submodules.
 
         Raises:
             RepositoryError: If the update fails.
         """
-        with self._lock:
-            try:
-                sub = self._repo.submodules[name]
-                sub.update(init=init)
-                logger.info("Updated submodule: {}", name)
-            except (pygit2.GitError, KeyError) as exc:
+        if recursive:
+            # Use subprocess for recursive update (pygit2 doesn't support it)
+            cmd = ["git", "submodule", "update"]
+            if init:
+                cmd.append("--init")
+            cmd.append("--recursive")
+            cmd.append(name)
+            result = subprocess.run(
+                cmd, cwd=self._repo.workdir,
+                capture_output=True, text=True, timeout=120,
+            )
+            if result.returncode != 0:
                 raise RepositoryError(
-                    f"Failed to update submodule '{name}': {exc}"
-                ) from exc
+                    f"Failed to recursively update submodule '{name}': {result.stderr.strip()}"
+                )
+            logger.info("Recursively updated submodule: {}", name)
+        else:
+            with self._lock:
+                try:
+                    sub = self._repo.submodules[name]
+                    sub.update(init=init)
+                    logger.info("Updated submodule: {}", name)
+                except (pygit2.GitError, KeyError) as exc:
+                    raise RepositoryError(
+                        f"Failed to update submodule '{name}': {exc}"
+                    ) from exc

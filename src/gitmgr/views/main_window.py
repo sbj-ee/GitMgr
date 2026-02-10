@@ -9,12 +9,14 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
     QMenuBar,
     QMessageBox,
+    QPushButton,
     QSplitter,
     QStackedWidget,
     QStatusBar,
@@ -189,11 +191,47 @@ class MainWindow(QMainWindow):
             self._on_checkout_remote_branch
         )
         self._sidebar.stash_branch_requested.connect(self._on_stash_branch)
+        # TP16 signals
+        if hasattr(self._sidebar, "worktree_open_requested"):
+            self._sidebar.worktree_open_requested.connect(self._on_worktree_open)
+        if hasattr(self._sidebar, "worktree_remove_requested"):
+            self._sidebar.worktree_remove_requested.connect(
+                self._on_worktree_remove
+            )
+        if hasattr(self._sidebar, "submodule_deinit_requested"):
+            self._sidebar.submodule_deinit_requested.connect(
+                self._on_submodule_deinit
+            )
+        if hasattr(self._sidebar, "submodule_recursive_update_requested"):
+            self._sidebar.submodule_recursive_update_requested.connect(
+                self._on_submodule_recursive_update
+            )
 
         # Center: Working copy + commit panel in a vertical splitter
         center_widget = QWidget()
         center_layout = QVBoxLayout(center_widget)
         center_layout.setContentsMargins(0, 0, 0, 0)
+
+        # Detached HEAD banner
+        self._detached_banner = QFrame()
+        self._detached_banner.setStyleSheet(
+            "QFrame { background-color: #fff3cd; border: 1px solid #ffc107; "
+            "border-radius: 4px; padding: 4px 8px; }"
+        )
+        banner_layout = QHBoxLayout(self._detached_banner)
+        banner_layout.setContentsMargins(8, 4, 8, 4)
+        warn_label = QLabel("\u26a0")
+        warn_label.setStyleSheet("font-size: 16px;")
+        banner_layout.addWidget(warn_label)
+        self._detached_banner_label = QLabel("HEAD is detached.")
+        self._detached_banner_label.setStyleSheet("color: #856404;")
+        banner_layout.addWidget(self._detached_banner_label, stretch=1)
+        create_branch_btn = QPushButton("Create Branch")
+        create_branch_btn.setFixedHeight(24)
+        create_branch_btn.clicked.connect(self._on_detached_create_branch)
+        banner_layout.addWidget(create_branch_btn)
+        self._detached_banner.hide()
+        center_layout.addWidget(self._detached_banner)
 
         self._center_stack = QStackedWidget()
 
@@ -245,6 +283,12 @@ class MainWindow(QMainWindow):
         self._conflict_view.merge_completed.connect(self._on_merge_complete)
         self._conflict_view.external_merge_requested.connect(
             self._on_external_merge
+        )
+        self._conflict_view.resolve_all_ours_requested.connect(
+            self._on_resolve_all_ours
+        )
+        self._conflict_view.resolve_all_theirs_requested.connect(
+            self._on_resolve_all_theirs
         )
         self._center_stack.addWidget(self._conflict_view)
 
@@ -1213,6 +1257,14 @@ class MainWindow(QMainWindow):
         # Show working copy view
         self._center_stack.setCurrentIndex(0)
 
+        # Check for detached HEAD
+        self._check_detached_head()
+
+        # Set web repo info for "Open on GitHub" context menus
+        web_info = self._get_web_repo_info()
+        self._history_view.set_web_repo_info(web_info)
+        self._sidebar.set_web_repo_info(web_info)
+
     # ── Status refresh ───────────────────────────────────────────────
 
     @Slot()
@@ -1673,6 +1725,44 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Resolved: {path}", 3000)
         except Exception as exc:
             logger.error("Resolve conflict failed: {}", exc)
+            QMessageBox.warning(self, "Resolve Failed", str(exc))
+
+    @Slot()
+    def _on_resolve_all_ours(self):
+        """Resolve all conflicts using 'ours' version."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            paths = [c["path"] for c in self._conflict_view._conflicts]
+            engine.resolve_all_ours(paths)
+            for path in paths:
+                self._conflict_view.mark_resolved(path)
+            self.statusBar().showMessage(
+                f"Resolved {len(paths)} conflict(s) using ours", 3000
+            )
+        except Exception as exc:
+            logger.error("Resolve all ours failed: {}", exc)
+            QMessageBox.warning(self, "Resolve Failed", str(exc))
+
+    @Slot()
+    def _on_resolve_all_theirs(self):
+        """Resolve all conflicts using 'theirs' version."""
+        if not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            paths = [c["path"] for c in self._conflict_view._conflicts]
+            engine.resolve_all_theirs(paths)
+            for path in paths:
+                self._conflict_view.mark_resolved(path)
+            self.statusBar().showMessage(
+                f"Resolved {len(paths)} conflict(s) using theirs", 3000
+            )
+        except Exception as exc:
+            logger.error("Resolve all theirs failed: {}", exc)
             QMessageBox.warning(self, "Resolve Failed", str(exc))
 
     @Slot()
@@ -2740,6 +2830,15 @@ class MainWindow(QMainWindow):
         is_auth_error = any(kw in message.lower() for kw in auth_keywords)
 
         if not is_auth_error:
+            # Show retry dialog for general network errors
+            retry_map = {
+                "fetch": self._do_fetch,
+                "push": self._do_push,
+                "pull": self._do_pull,
+            }
+            cb = retry_map.get(operation)
+            if cb:
+                self._show_network_error(operation, message, cb)
             return
 
         # Extract host from first remote URL
@@ -4123,3 +4222,179 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Opened {selected} in editor", 2000)
         except RuntimeError as exc:
             QMessageBox.warning(self, "Editor Error", str(exc))
+
+    # ── TP16: Confirm Destructive Operations ─────────────────────────
+
+    def _confirm_destructive(self, message: str) -> bool:
+        """Show a confirmation dialog for destructive operations.
+
+        Returns True if the user confirms, False otherwise.
+        Skips the dialog if the setting is disabled.
+        """
+        if not self._settings_mgr.confirm_destructive_ops:
+            return True
+        reply = QMessageBox.warning(
+            self,
+            "Confirm Destructive Operation",
+            message,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return reply == QMessageBox.StandardButton.Yes
+
+    # ── TP16: Network Error Retry ────────────────────────────────────
+
+    def _show_network_error(
+        self, operation: str, error: str, retry_callback
+    ):
+        """Show a dialog for network errors with a Retry button."""
+        msg_box = QMessageBox(self)
+        msg_box.setIcon(QMessageBox.Icon.Warning)
+        msg_box.setWindowTitle(f"{operation.title()} Failed")
+        msg_box.setText(f"The {operation} operation failed.")
+        msg_box.setInformativeText(error)
+        retry_btn = msg_box.addButton("Retry", QMessageBox.ButtonRole.AcceptRole)
+        msg_box.addButton(QMessageBox.StandardButton.Cancel)
+        msg_box.exec()
+        if msg_box.clickedButton() == retry_btn:
+            retry_callback()
+
+    # ── TP16: Detached HEAD Banner ───────────────────────────────────
+
+    def _check_detached_head(self):
+        """Show or hide the detached HEAD banner."""
+        if not hasattr(self, "_detached_banner"):
+            return
+        if not self._repo:
+            self._detached_banner.hide()
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            if repo.head_is_detached:
+                short_sha = str(repo.head.target)[:8]
+                self._detached_banner_label.setText(
+                    f"HEAD is detached at {short_sha}. "
+                    "Commits won't belong to any branch."
+                )
+                self._detached_banner.show()
+            else:
+                self._detached_banner.hide()
+        except Exception:
+            self._detached_banner.hide()
+
+    @Slot()
+    def _on_detached_create_branch(self):
+        """Create a branch from the detached HEAD."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Create Branch",
+            "Branch name for detached HEAD:",
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.create_branch(name.strip(), str(repo.head.target))
+            engine.checkout_branch(name.strip())
+            self._repo = GitRepository(self._repo_path)
+            self._refresh_sidebar()
+            self._refresh_status()
+            self._update_window_for_repo()
+            self._check_detached_head()
+            self.statusBar().showMessage(
+                f"Created and checked out branch '{name.strip()}'", 5000
+            )
+        except Exception as exc:
+            logger.error("Create branch from detached HEAD failed: {}", exc)
+            QMessageBox.warning(self, "Create Branch Failed", str(exc))
+
+    # ── TP16: Worktree Sidebar Handlers ──────────────────────────────
+
+    @Slot(str)
+    def _on_worktree_open(self, worktree_path: str):
+        """Open a worktree in a new window."""
+        if self._app and hasattr(self._app, "open_new_window"):
+            self._app.open_new_window(worktree_path)
+        else:
+            new_win = MainWindow(app=self._app)
+            new_win.open_repository(worktree_path)
+            new_win.show()
+
+    @Slot(str)
+    def _on_worktree_remove(self, worktree_path: str):
+        """Remove a worktree after confirmation."""
+        if not self._confirm_destructive(
+            f"Remove worktree at '{worktree_path}'?\n\n"
+            "Any uncommitted changes in the worktree will be lost."
+        ):
+            return
+        try:
+            from gitmgr.core.worktree_ops import WorktreeEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = WorktreeEngine(repo)
+            engine.remove_worktree(worktree_path)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Removed worktree: {worktree_path}", 5000
+            )
+        except Exception as exc:
+            logger.error("Remove worktree failed: {}", exc)
+            QMessageBox.warning(self, "Remove Worktree Failed", str(exc))
+
+    # ── TP16: Submodule Deinit / Recursive Update ────────────────────
+
+    @Slot(str)
+    def _on_submodule_deinit(self, name: str):
+        """Deinit a submodule."""
+        if not self._confirm_destructive(
+            f"Deinit submodule '{name}'?\n\n"
+            "The submodule working directory will be removed."
+        ):
+            return
+        try:
+            from gitmgr.core.submodule_ops import SubmoduleEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = SubmoduleEngine(repo)
+            engine.deinit_submodule(name)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Deinited submodule: {name}", 5000
+            )
+        except Exception as exc:
+            logger.error("Submodule deinit failed: {}", exc)
+            QMessageBox.warning(self, "Deinit Failed", str(exc))
+
+    @Slot(str)
+    def _on_submodule_recursive_update(self, name: str):
+        """Recursively update a submodule."""
+        try:
+            from gitmgr.core.submodule_ops import SubmoduleEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = SubmoduleEngine(repo)
+            engine.update_submodule(name, recursive=True)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Recursively updated submodule: {name}", 5000
+            )
+        except Exception as exc:
+            logger.error("Submodule recursive update failed: {}", exc)
+            QMessageBox.warning(self, "Update Failed", str(exc))
+
+    # ── TP16: Open on GitHub/GitLab ──────────────────────────────────
+
+    def _get_web_repo_info(self):
+        """Parse remote URL for web link generation."""
+        if not self._repo:
+            return None
+        try:
+            from gitmgr.core.remote_url_parser import parse_remote_url
+            remotes = self._repo.list_remotes()
+            if remotes:
+                return parse_remote_url(remotes[0].url)
+        except Exception:
+            pass
+        return None

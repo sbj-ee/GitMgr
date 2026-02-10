@@ -35,6 +35,8 @@ class ConflictView(QWidget):
     merge_aborted = Signal()
     merge_completed = Signal()
     external_merge_requested = Signal(str)  # file path
+    resolve_all_ours_requested = Signal()
+    resolve_all_theirs_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -52,6 +54,14 @@ class ConflictView(QWidget):
         self._header_label.setStyleSheet("font-weight: bold; font-size: 13px;")
         header.addWidget(self._header_label)
         header.addStretch()
+
+        self._use_ours_all_btn = QPushButton("Use Ours for All")
+        self._use_ours_all_btn.clicked.connect(self.resolve_all_ours_requested)
+        header.addWidget(self._use_ours_all_btn)
+
+        self._use_theirs_all_btn = QPushButton("Use Theirs for All")
+        self._use_theirs_all_btn.clicked.connect(self.resolve_all_theirs_requested)
+        header.addWidget(self._use_theirs_all_btn)
 
         self._abort_btn = QPushButton("Abort Merge")
         self._abort_btn.clicked.connect(self.merge_aborted)

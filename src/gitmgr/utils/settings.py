@@ -234,3 +234,65 @@ class SettingsManager:
     @external_editor.setter
     def external_editor(self, editor: str):
         self._settings.setValue("tools/editor", editor)
+
+    # ── Pull / Merge Strategy ─────────────────────────────────────────
+
+    @property
+    def pull_strategy(self) -> str:
+        """'merge', 'rebase', or 'ff-only'."""
+        return self._settings.value("pull/strategy", "merge")
+
+    @pull_strategy.setter
+    def pull_strategy(self, strategy: str):
+        self._settings.setValue("pull/strategy", strategy)
+
+    # ── Diff Algorithm ────────────────────────────────────────────────
+
+    @property
+    def diff_algorithm(self) -> str:
+        """'myers', 'patience', 'minimal', or 'histogram'."""
+        return self._settings.value("diff/algorithm", "myers")
+
+    @diff_algorithm.setter
+    def diff_algorithm(self, algorithm: str):
+        self._settings.setValue("diff/algorithm", algorithm)
+
+    # ── Commit Subject Limit ──────────────────────────────────────────
+
+    @property
+    def commit_subject_limit(self) -> int:
+        return int(self._settings.value("commit/subject_limit", 72))
+
+    @commit_subject_limit.setter
+    def commit_subject_limit(self, limit: int):
+        self._settings.setValue("commit/subject_limit", limit)
+
+    # ── Max Diff File Size ────────────────────────────────────────────
+
+    @property
+    def max_diff_file_size_kb(self) -> int:
+        return int(self._settings.value("diff/max_file_size_kb", 1024))
+
+    @max_diff_file_size_kb.setter
+    def max_diff_file_size_kb(self, size_kb: int):
+        self._settings.setValue("diff/max_file_size_kb", size_kb)
+
+    # ── Diff Word Wrap ────────────────────────────────────────────────
+
+    @property
+    def diff_word_wrap(self) -> bool:
+        return self._settings.value("diff/word_wrap", False, type=bool)
+
+    @diff_word_wrap.setter
+    def diff_word_wrap(self, wrap: bool):
+        self._settings.setValue("diff/word_wrap", wrap)
+
+    # ── Confirm Destructive Ops ───────────────────────────────────────
+
+    @property
+    def confirm_destructive_ops(self) -> bool:
+        return self._settings.value("safety/confirm_destructive", True, type=bool)
+
+    @confirm_destructive_ops.setter
+    def confirm_destructive_ops(self, confirm: bool):
+        self._settings.setValue("safety/confirm_destructive", confirm)

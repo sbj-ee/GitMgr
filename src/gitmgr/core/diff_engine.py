@@ -31,11 +31,22 @@ _DELTA_STATUS_MAP = {
 }
 
 
+_DIFF_ALGORITHM_FLAGS = {
+    "patience": pygit2.GIT_DIFF_PATIENCE,
+    "minimal": pygit2.GIT_DIFF_MINIMAL,
+}
+
+
 class DiffEngine:
     """Computes diffs between various git trees/index/workdir."""
 
-    def __init__(self, repo: pygit2.Repository):
+    def __init__(self, repo: pygit2.Repository, diff_algorithm: str = "myers"):
         self._repo = repo
+        self._algorithm = diff_algorithm
+
+    def _algo_flags(self) -> int:
+        """Return pygit2 diff flags for the configured algorithm."""
+        return _DIFF_ALGORITHM_FLAGS.get(self._algorithm, 0)
 
     def diff_workdir(
         self,
@@ -50,6 +61,7 @@ class DiffEngine:
         flags = (
             pygit2.GIT_DIFF_INCLUDE_UNTRACKED
             | pygit2.GIT_DIFF_RECURSE_UNTRACKED_DIRS
+            | self._algo_flags()
         )
         if ignore_whitespace:
             flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
@@ -68,7 +80,7 @@ class DiffEngine:
 
         Equivalent to `git diff --cached`.
         """
-        flags = 0
+        flags = self._algo_flags()
         if ignore_whitespace:
             flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
         if self._repo.head_is_unborn:
@@ -97,7 +109,7 @@ class DiffEngine:
         if commit is None or not isinstance(commit, pygit2.Commit):
             raise RepositoryError(f"Commit not found: {oid_str}")
 
-        flags = 0
+        flags = self._algo_flags()
         if ignore_whitespace:
             flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
 
@@ -128,7 +140,7 @@ class DiffEngine:
         if not isinstance(commit_b, pygit2.Commit):
             raise RepositoryError(f"Commit not found: {oid_b}")
 
-        flags = 0
+        flags = self._algo_flags()
         if ignore_whitespace:
             flags |= pygit2.GIT_DIFF_IGNORE_WHITESPACE
 

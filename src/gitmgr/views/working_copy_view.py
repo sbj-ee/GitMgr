@@ -386,7 +386,17 @@ class WorkingCopyView(QWidget):
 
         splitter.addWidget(staged_widget)
 
-        layout.addWidget(splitter)
+        # Empty state overlay
+        self._empty_label = QLabel("No local changes")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_label.setStyleSheet(
+            "color: #888; font-size: 16px; font-style: italic;"
+        )
+
+        self._content_stack = QStackedWidget()
+        self._content_stack.addWidget(splitter)       # page 0 = content
+        self._content_stack.addWidget(self._empty_label)  # page 1 = empty
+        layout.addWidget(self._content_stack)
 
     # ── Refresh / Data ───────────────────────────────────────────────
 
@@ -407,6 +417,12 @@ class WorkingCopyView(QWidget):
                 self._staged_tree, staged,
                 self._staged_filter.text(),
             )
+
+        # Toggle empty state overlay
+        if not unstaged and not staged:
+            self._content_stack.setCurrentIndex(1)
+        else:
+            self._content_stack.setCurrentIndex(0)
 
     # ── View mode toggle ─────────────────────────────────────────────
 

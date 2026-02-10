@@ -51,6 +51,8 @@ class HistoryView(QWidget):
     compare_commits_requested = Signal(str, str)  # oid_a, oid_b
     pickaxe_requested = Signal(str)  # search text
     filter_cleared = Signal()  # file filter cleared
+    create_branch_requested = Signal(str)  # commit OID
+    create_tag_requested = Signal(str)  # commit OID
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -267,6 +269,18 @@ class HistoryView(QWidget):
             action.triggered.connect(
                 lambda checked=False, m=mode: self.reset_requested.emit(commit.oid, m)
             )
+
+        menu.addSeparator()
+
+        branch_action = menu.addAction("Create Branch Here...")
+        branch_action.triggered.connect(
+            lambda: self.create_branch_requested.emit(commit.oid)
+        )
+
+        tag_action = menu.addAction("Create Tag Here...")
+        tag_action.triggered.connect(
+            lambda: self.create_tag_requested.emit(commit.oid)
+        )
 
         menu.addSeparator()
 

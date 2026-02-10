@@ -66,7 +66,8 @@ class CommitEngine:
                 raise CommitError(f"Failed to create commit: {exc}") from exc
 
     def amend_commit(self, message: str | None = None,
-                     author: pygit2.Signature | None = None) -> str:
+                     author: pygit2.Signature | None = None,
+                     gpg_sign: bool = False, gpg_key_id: str = "") -> str:
         """Amend the last commit with the current index.
 
         Args:
@@ -101,9 +102,14 @@ class CommitEngine:
                 # HEAD manually
                 parents = [pid for pid in head_commit.parent_ids]
 
-                oid = self._repo.create_commit(
-                    None, author, committer, message, tree_oid, parents
-                )
+                if gpg_sign:
+                    oid = self._create_signed_commit(
+                        None, author, committer, message, tree_oid, parents, gpg_key_id
+                    )
+                else:
+                    oid = self._repo.create_commit(
+                        None, author, committer, message, tree_oid, parents
+                    )
                 # Update HEAD to point to the new commit
                 self._repo.head.set_target(oid)
 

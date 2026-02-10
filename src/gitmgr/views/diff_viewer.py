@@ -5,8 +5,8 @@ from __future__ import annotations
 import difflib
 import html
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QTextCharFormat
+from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -640,6 +640,7 @@ class DiffViewer(QWidget):
     whitespace_toggled = Signal(bool)
     context_lines_changed = Signal(int)
     word_wrap_toggled = Signal(bool)
+    open_file_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -848,6 +849,10 @@ class DiffViewer(QWidget):
         # Accept keyboard focus for shortcut keys
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
+        # Context menu
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_context_menu)
+
     def _toggle_split_mode(self):
         """Toggle between unified and split diff view."""
         self._split_mode = not self._split_mode
@@ -1033,6 +1038,66 @@ class DiffViewer(QWidget):
         self._hunk_label.setText(f"Hunk {idx + 1}/{count}")
         self._prev_btn.setEnabled(idx > 0)
         self._next_btn.setEnabled(idx < count - 1)
+
+    # ── Context menu ────────────────────────────────────────────────
+
+    @Slot()
+    def _on_context_menu(self, pos):
+        """Show context menu for the diff viewer."""
+        from PySide6.QtWidgets import QMenu, QApplication
+
+        menu = QMenu(self)
+
+        # Copy selection (if any text selected in a hunk widget)
+        copy_action = menu.addAction("Copy Selection")
+        copy_action.setShortcut(QKeySequence.StandardKey.Copy)
+        copy_action.triggered.connect(self._copy_selection)
+
+        # Copy current hunk
+        if self._current_diff and self._hunk_widgets:
+            copy_hunk_action = menu.addAction("Copy Hunk")
+            hunk_idx = self._current_hunk_idx if self._current_hunk_idx >= 0 else 0
+            copy_hunk_action.triggered.connect(
+                lambda: self._copy_hunk(hunk_idx)
+            )
+
+        menu.addSeparator()
+
+        # Open file in editor
+        if self._current_diff:
+            file_path = self._current_diff.new_path or self._current_diff.old_path
+            if file_path:
+                open_action = menu.addAction("Open File in Editor")
+                open_action.triggered.connect(
+                    lambda: self.open_file_requested.emit(file_path)
+                )
+
+        menu.exec(self.mapToGlobal(pos))
+
+    def _copy_selection(self):
+        """Copy selected text from the focused hunk widget."""
+        from PySide6.QtWidgets import QApplication
+        focused = QApplication.focusWidget()
+        if hasattr(focused, "textCursor"):
+            cursor = focused.textCursor()
+            if cursor.hasSelection():
+                QApplication.clipboard().setText(cursor.selectedText())
+
+    def _copy_hunk(self, hunk_idx: int):
+        """Copy the full text content of a hunk to clipboard."""
+        from PySide6.QtWidgets import QApplication
+        if not self._current_diff or hunk_idx >= len(self._current_diff.hunks):
+            return
+        hunk = self._current_diff.hunks[hunk_idx]
+        lines = []
+        for line in hunk.lines:
+            prefix = " "
+            if line.origin == "+":
+                prefix = "+"
+            elif line.origin == "-":
+                prefix = "-"
+            lines.append(f"{prefix}{line.content}")
+        QApplication.clipboard().setText("\n".join(lines))
 
     @property
     def current_diff(self) -> DiffFileInfo | None:

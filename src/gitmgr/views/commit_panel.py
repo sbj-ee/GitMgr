@@ -29,6 +29,7 @@ class CommitPanel(QWidget):
     """
 
     commit_requested = Signal(str, bool)
+    amend_toggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -84,6 +85,7 @@ class CommitPanel(QWidget):
 
         self._amend_check = QCheckBox("Amend")
         self._amend_check.setToolTip("Amend the last commit")
+        self._amend_check.toggled.connect(self.amend_toggled)
         actions.addWidget(self._amend_check)
 
         self._gitmoji_btn = QPushButton("😀")

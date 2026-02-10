@@ -274,6 +274,12 @@ class MainWindow(QMainWindow):
         )
         self._history_view.pickaxe_requested.connect(self._on_pickaxe_search)
         self._history_view.filter_cleared.connect(self._on_history_filter_cleared)
+        self._history_view.create_branch_requested.connect(
+            self._on_create_branch_at_commit
+        )
+        self._history_view.create_tag_requested.connect(
+            self._on_create_tag_at_commit
+        )
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -343,6 +349,7 @@ class MainWindow(QMainWindow):
         # Commit panel at bottom of center
         self._commit_panel = CommitPanel()
         self._commit_panel.commit_requested.connect(self._on_commit)
+        self._commit_panel.amend_toggled.connect(self._on_amend_toggled)
         center_layout.addWidget(self._commit_panel, stretch=1)
 
         center_widget.setMinimumWidth(CENTER_PANEL_MIN_WIDTH)
@@ -748,6 +755,14 @@ class MainWindow(QMainWindow):
         branch_font.setBold(True)
         self._branch_label.setFont(branch_font)
         status.addWidget(self._branch_label)
+
+        self._repo_state_label = QLabel("")
+        self._repo_state_label.setStyleSheet(
+            "background-color: #e67e22; color: white; padding: 2px 8px; "
+            "border-radius: 3px; font-weight: bold; font-size: 11px;"
+        )
+        self._repo_state_label.hide()
+        status.addWidget(self._repo_state_label)
 
         self._progress_widget = StatusBarProgress()
         status.addPermanentWidget(self._progress_widget)
@@ -1260,10 +1275,25 @@ class MainWindow(QMainWindow):
         # Check for detached HEAD
         self._check_detached_head()
 
+        # Update repository state badge (merge, rebase, etc.)
+        self._update_repo_state_badge()
+
         # Set web repo info for "Open on GitHub" context menus
         web_info = self._get_web_repo_info()
         self._history_view.set_web_repo_info(web_info)
         self._sidebar.set_web_repo_info(web_info)
+
+        # Auto-cleanup old snapshots
+        days = self._settings_mgr.snapshot_auto_cleanup_days
+        if days > 0:
+            try:
+                from gitmgr.core.snapshot_ops import SnapshotEngine
+                snap_engine = SnapshotEngine(pygit2.Repository(self._repo_path))
+                deleted = snap_engine.cleanup_old_snapshots(days)
+                if deleted:
+                    logger.info("Auto-cleaned {} old snapshots", deleted)
+            except Exception:
+                pass  # non-critical
 
     # ── Status refresh ───────────────────────────────────────────────
 
@@ -1292,6 +1322,9 @@ class MainWindow(QMainWindow):
             self._sync_label.setText(f"{total} change(s)")
         else:
             self._sync_label.setText("Clean")
+
+        # Update repo state badge (merge/rebase may have completed)
+        self._update_repo_state_badge()
 
     # ── File selection and diff ──────────────────────────────────────
 
@@ -1663,13 +1696,7 @@ class MainWindow(QMainWindow):
         """Delete a branch after confirmation."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Delete Branch",
-            f"Delete branch '{name}'?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(f"Delete branch '{name}'?"):
             return
         try:
             from gitmgr.core.branch_ops import BranchEngine
@@ -2193,13 +2220,7 @@ class MainWindow(QMainWindow):
         """Drop a stash entry."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Drop Stash",
-            f"Drop stash@{{{index}}}? This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(f"Drop stash@{{{index}}}? This cannot be undone."):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -2325,15 +2346,10 @@ class MainWindow(QMainWindow):
         if not self._repo_path:
             return
         action = "Hard reset" if hard else "Reset"
-        reply = QMessageBox.question(
-            self,
-            f"{action} to {oid[:8]}",
-            f"{action} HEAD to {oid[:8]}?\n"
-            + ("This will DISCARD all uncommitted changes!" if hard
-               else "Uncommitted changes will become unstaged."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        msg = (f"{action} HEAD to {oid[:8]}?\n"
+               + ("This will DISCARD all uncommitted changes!" if hard
+                  else "Uncommitted changes will become unstaged."))
+        if not self._confirm_destructive(msg):
             return
         try:
             from gitmgr.core.reflog_ops import ReflogEngine
@@ -2447,13 +2463,7 @@ class MainWindow(QMainWindow):
         """Discard unstaged changes in a file."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Discard Changes",
-            f"Discard all changes in '{path}'?\nThis cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(f"Discard all changes in '{path}'?\nThis cannot be undone."):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -2473,14 +2483,10 @@ class MainWindow(QMainWindow):
         file_path = self._diff_viewer.current_file_path
         if not file_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Discard Hunk",
+        if not self._confirm_destructive(
             f"Discard hunk {hunk_index + 1} of '{file_path}'?\n"
-            "This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "This cannot be undone."
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -2503,14 +2509,10 @@ class MainWindow(QMainWindow):
         if not file_path:
             return
         n = len(line_indices)
-        reply = QMessageBox.question(
-            self,
-            "Discard Lines",
+        if not self._confirm_destructive(
             f"Discard {n} selected line(s) from '{file_path}'?\n"
-            "This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "This cannot be undone."
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -3126,10 +3128,17 @@ class MainWindow(QMainWindow):
             repo = pygit2.Repository(self._repo_path)
             engine = CommitEngine(repo)
 
+            gpg_sign = self._settings_mgr.gpg_sign_commits
+            gpg_key_id = self._settings_mgr.gpg_key_id
+
             if is_amend:
-                oid = engine.amend_commit(message=message)
+                oid = engine.amend_commit(
+                    message=message, gpg_sign=gpg_sign, gpg_key_id=gpg_key_id
+                )
             else:
-                oid = engine.create_commit(message)
+                oid = engine.create_commit(
+                    message, gpg_sign=gpg_sign, gpg_key_id=gpg_key_id
+                )
 
             self._commit_panel.clear_message()
             self._refresh_status()
@@ -3142,6 +3151,20 @@ class MainWindow(QMainWindow):
             logger.error("Commit failed: {}", exc)
             QMessageBox.warning(self, "Commit Failed", str(exc))
 
+    @Slot(bool)
+    def _on_amend_toggled(self, checked: bool):
+        """Load HEAD commit message when amend is checked."""
+        if not checked or not self._repo_path:
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            if repo.head_is_unborn:
+                return
+            head_commit = repo.head.peel(pygit2.Commit)
+            self._commit_panel.set_amend_message(head_commit.message.rstrip())
+        except Exception as exc:
+            logger.debug("Could not load HEAD message for amend: {}", exc)
+
     # ── Undo last commit ──────────────────────────────────────────────
 
     @Slot()
@@ -3149,13 +3172,7 @@ class MainWindow(QMainWindow):
         """Undo the last commit, keeping changes staged."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Undo Last Commit",
-            "Undo last commit? Changes will be kept as staged.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive("Undo last commit? Changes will be kept as staged."):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -3466,14 +3483,11 @@ class MainWindow(QMainWindow):
         """Force push with lease after confirmation."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self, "Force Push",
+        if not self._confirm_destructive(
             "Force push with lease will overwrite the remote branch,\n"
             "but only if no one else has pushed since your last fetch.\n\n"
-            "Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "Continue?"
+        ):
             return
 
         from PySide6.QtCore import QThreadPool
@@ -3799,14 +3813,10 @@ class MainWindow(QMainWindow):
         if not self._repo_path:
             return
         if mode == "hard":
-            reply = QMessageBox.question(
-                self,
-                "Hard Reset",
+            if not self._confirm_destructive(
                 f"Hard reset will discard ALL uncommitted changes.\n\n"
-                f"Reset to {oid[:8]}?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
+                f"Reset to {oid[:8]}?"
+            ):
                 return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -3821,6 +3831,54 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Reset failed: {}", exc)
             QMessageBox.warning(self, "Reset Failed", str(exc))
+
+    @Slot(str)
+    def _on_create_branch_at_commit(self, oid: str):
+        """Create a new branch at the given commit from history view."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Create Branch", "Branch name:", text=""
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            from gitmgr.core.branch_ops import BranchEngine
+            repo = pygit2.Repository(self._repo_path)
+            engine = BranchEngine(repo)
+            engine.create_branch(name.strip(), target_oid=oid)
+            self._refresh_sidebar()
+            self.statusBar().showMessage(
+                f"Created branch '{name.strip()}' at {oid[:8]}", 5000
+            )
+        except Exception as exc:
+            logger.error("Create branch at commit failed: {}", exc)
+            QMessageBox.warning(self, "Create Branch Failed", str(exc))
+
+    @Slot(str)
+    def _on_create_tag_at_commit(self, oid: str):
+        """Create a new tag at the given commit from history view."""
+        if not self._repo_path:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(
+            self, "Create Tag", "Tag name:", text=""
+        )
+        if not ok or not name.strip():
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = TagEngine(repo)
+            engine.create_lightweight(name.strip(), target_oid=oid)
+            self._refresh_sidebar()
+            self._refresh_history()
+            self.statusBar().showMessage(
+                f"Created tag '{name.strip()}' at {oid[:8]}", 5000
+            )
+        except Exception as exc:
+            logger.error("Create tag at commit failed: {}", exc)
+            QMessageBox.warning(self, "Create Tag Failed", str(exc))
 
     # ── TP14: Remote Management ───────────────────────────────────────
 
@@ -4183,14 +4241,10 @@ class MainWindow(QMainWindow):
         """Discard all uncommitted changes after confirmation."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Discard All Changes",
+        if not self._confirm_destructive(
             "This will discard ALL uncommitted changes in working copy.\n\n"
-            "This cannot be undone. Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+            "This cannot be undone. Continue?"
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -4258,6 +4312,38 @@ class MainWindow(QMainWindow):
         msg_box.exec()
         if msg_box.clickedButton() == retry_btn:
             retry_callback()
+
+    # ── TP17-A1: Repository State Badge ─────────────────────────────
+
+    def _update_repo_state_badge(self):
+        """Show or hide the repository state badge (merge, rebase, etc.)."""
+        if not hasattr(self, "_repo_state_label"):
+            return
+        if not self._repo:
+            self._repo_state_label.hide()
+            return
+        from gitmgr.core.datatypes import RepositoryState
+        state = self._repo.state
+        if state == RepositoryState.NORMAL:
+            self._repo_state_label.hide()
+            return
+
+        state_styles = {
+            RepositoryState.MERGE: ("#e67e22", "MERGING"),
+            RepositoryState.REBASE: ("#8e44ad", "REBASING"),
+            RepositoryState.REBASE_INTERACTIVE: ("#8e44ad", "REBASING"),
+            RepositoryState.REBASE_MERGE: ("#8e44ad", "REBASING"),
+            RepositoryState.CHERRYPICK: ("#2980b9", "CHERRY-PICKING"),
+            RepositoryState.REVERT: ("#c0392b", "REVERTING"),
+            RepositoryState.BISECT: ("#c0392b", "BISECTING"),
+        }
+        color, text = state_styles.get(state, ("#e67e22", state.name))
+        self._repo_state_label.setText(f"  {text}  ")
+        self._repo_state_label.setStyleSheet(
+            f"background-color: {color}; color: white; padding: 2px 8px; "
+            "border-radius: 3px; font-weight: bold; font-size: 11px;"
+        )
+        self._repo_state_label.show()
 
     # ── TP16: Detached HEAD Banner ───────────────────────────────────
 

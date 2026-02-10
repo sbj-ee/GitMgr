@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
+    QTextEdit,
     QPushButton,
     QSplitter,
     QStyle,
@@ -19,9 +19,67 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+try:
+    from pygments import highlight as pygments_highlight
+    from pygments.formatters import HtmlFormatter
+    from pygments.lexers import get_lexer_for_filename, TextLexer
+    from pygments.util import ClassNotFound
+    HAS_PYGMENTS = True
+except ImportError:
+    HAS_PYGMENTS = False
+
 from gitmgr.core.datatypes import TreeEntry
 from gitmgr.core.repository import GitRepository
 from gitmgr.utils.constants import mono_font
+
+
+class LineNumberArea(QWidget):
+    """Line number gutter for a QTextEdit."""
+
+    def __init__(self, editor: QTextEdit, parent=None):
+        super().__init__(parent or editor)
+        self._editor = editor
+        self._editor.document().blockCountChanged.connect(self._update_width)
+        self._editor.verticalScrollBar().valueChanged.connect(self.update)
+        self._editor.document().documentLayout().documentSizeChanged.connect(self.update)
+        self._update_width()
+
+    def _update_width(self):
+        """Recalculate gutter width based on line count."""
+        count = max(1, self._editor.document().blockCount())
+        digits = len(str(count))
+        width = self.fontMetrics().horizontalAdvance("9") * (digits + 2) + 8
+        if self.width() != width:
+            self.setFixedWidth(width)
+
+    def paintEvent(self, event):
+        """Paint line numbers aligned with text blocks."""
+        from PySide6.QtGui import QPainter, QColor, QFontMetrics
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), QColor("#f0f0f0"))
+        painter.setPen(QColor("#999"))
+        painter.setFont(self._editor.font())
+
+        block = self._editor.document().begin()
+        block_num = 0
+        content_offset = self._editor.verticalScrollBar().value()
+
+        while block.isValid():
+            layout = block.layout()
+            if layout:
+                pos = layout.position()
+                top = int(pos.y()) - content_offset
+                height = int(layout.boundingRect().height())
+                if top + height >= 0 and top <= self.height():
+                    painter.drawText(
+                        0, top, self.width() - 4, height,
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                        str(block_num + 1),
+                    )
+            block_num += 1
+            block = block.next()
+
+        painter.end()
 
 
 class RevisionBrowserView(QWidget):
@@ -66,11 +124,20 @@ class RevisionBrowserView(QWidget):
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
-        self._content_edit = QPlainTextEdit()
+        self._content_edit = QTextEdit()
         self._content_edit.setReadOnly(True)
         font = mono_font()
         self._content_edit.setFont(font)
-        right_layout.addWidget(self._content_edit)
+
+        # Line numbers
+        content_with_lines = QWidget()
+        content_layout = QHBoxLayout(content_with_lines)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+        self._line_number_area = LineNumberArea(self._content_edit)
+        content_layout.addWidget(self._line_number_area)
+        content_layout.addWidget(self._content_edit)
+        right_layout.addWidget(content_with_lines)
 
         button_layout = QHBoxLayout()
         button_layout.addStretch()
@@ -154,6 +221,28 @@ class RevisionBrowserView(QWidget):
             )
             parent_item.appendRow([name_item, size_item])
 
+    def _set_highlighted_content(self, filename: str, content: str):
+        """Set file content with syntax highlighting if available."""
+        if HAS_PYGMENTS and content:
+            try:
+                lexer = get_lexer_for_filename(filename)
+            except ClassNotFound:
+                lexer = None
+
+            if lexer:
+                formatter = HtmlFormatter(
+                    nowrap=False, noclasses=False, style="default",
+                    prestyles="font-family: monospace; font-size: 12px;",
+                )
+                html = pygments_highlight(content, lexer, formatter)
+                css = formatter.get_style_defs(".highlight")
+                full_html = f"<style>{css}</style>{html}"
+                self._content_edit.setHtml(full_html)
+                return
+
+        # Fallback: plain text
+        self._content_edit.setPlainText(content)
+
     @Slot()
     def _on_item_clicked(self, index):
         """Handle click on a tree item — show file content if it is a blob."""
@@ -191,7 +280,7 @@ class RevisionBrowserView(QWidget):
         # Try to decode as text; fall back to hex display for binary
         try:
             text = data.decode("utf-8")
-            self._content_edit.setPlainText(text)
+            self._set_highlighted_content(entry.name, text)
         except UnicodeDecodeError:
             self._content_edit.setPlainText(
                 f"(Binary file: {entry.name}, {self._format_size(entry.size)})"

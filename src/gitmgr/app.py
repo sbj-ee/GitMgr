@@ -1,5 +1,6 @@
 """Application entry point and QApplication setup."""
 
+import argparse
 import sys
 
 from loguru import logger
@@ -91,6 +92,14 @@ def main():
     setup_logging()
     logger.info("Starting {}", APP_NAME)
 
+    # Parse CLI arguments before QApplication creation
+    parser = argparse.ArgumentParser(description="GitMgr - Git Repository Manager")
+    parser.add_argument("repo", nargs="?", default=None,
+                        help="Path to Git repository to open")
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {APP_NAME}")
+    args, qt_args = parser.parse_known_args()
+
     # Set macOS menu bar name (must be before QApplication)
     _set_macos_process_name(APP_NAME)
 
@@ -99,7 +108,7 @@ def main():
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
-    app = QApplication(sys.argv)
+    app = QApplication(["gitmgr"] + qt_args)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
 
@@ -110,6 +119,11 @@ def main():
     mgr = GitMgrApp()
     window = mgr.create_window()
     window.show()
+
+    if args.repo:
+        import os
+        repo_path = os.path.abspath(args.repo)
+        window.open_repository(repo_path)
 
     app.lastWindowClosed.connect(app.quit)
 

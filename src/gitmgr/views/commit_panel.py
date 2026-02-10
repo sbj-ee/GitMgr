@@ -95,7 +95,7 @@ class CommitPanel(QWidget):
         actions.addWidget(self._gitmoji_btn)
 
         self._coauthor_btn = QPushButton("Co-author")
-        self._coauthor_btn.setFixedWidth(80)
+        self._coauthor_btn.setFixedWidth(95)
         self._coauthor_btn.setToolTip("Add co-author trailer")
         self._coauthor_btn.clicked.connect(self._on_show_coauthor_dialog)
         actions.addWidget(self._coauthor_btn)

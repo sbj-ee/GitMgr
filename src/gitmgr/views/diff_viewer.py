@@ -825,7 +825,7 @@ class DiffViewer(QWidget):
         # Word wrap toggle
         self._wrap_btn = QPushButton("Wrap")
         self._wrap_btn.setFixedHeight(22)
-        self._wrap_btn.setFixedWidth(42)
+        self._wrap_btn.setFixedWidth(54)
         self._wrap_btn.setCheckable(True)
         self._wrap_btn.setStyleSheet(_btn_ss())
         self._wrap_btn.setToolTip("Toggle word wrap")

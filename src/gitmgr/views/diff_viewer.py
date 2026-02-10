@@ -27,6 +27,23 @@ from gitmgr.utils.constants import mono_font
 from gitmgr.utils.theme import get_theme_colors, is_dark_theme
 
 
+def _btn_ss(color: str | None = None) -> str:
+    """Build an inline QPushButton stylesheet matching the current theme.
+
+    Inline setStyleSheet() on a QPushButton overrides the application QSS
+    entirely, so we must include color, background, and border to avoid
+    falling back to platform defaults (invisible text on dark themes).
+    """
+    if is_dark_theme():
+        fg = color or "#cccccc"
+        return (f"font-size: 11px; padding: 0 8px; color: {fg}; "
+                "background-color: #3c3c3c; border: 1px solid #3c3c3c; border-radius: 4px;")
+    else:
+        fg = color or "#24292e"
+        return (f"font-size: 11px; padding: 0 8px; color: {fg}; "
+                "background-color: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px;")
+
+
 def _syntax_hl(content: str, file_path: str) -> str | None:
     """Attempt syntax highlighting for a line of code."""
     if not file_path:
@@ -193,7 +210,7 @@ class HunkWidget(QWidget):
             lines_text = "Unstage Lines" if is_staged else "Stage Lines"
             self._lines_btn = QPushButton(lines_text)
             self._lines_btn.setFixedHeight(22)
-            self._lines_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            self._lines_btn.setStyleSheet(_btn_ss())
             self._lines_btn.clicked.connect(self._on_lines_action)
             self._lines_btn.setEnabled(False)
             header.addWidget(self._lines_btn)
@@ -202,9 +219,7 @@ class HunkWidget(QWidget):
             if not is_staged:
                 self._discard_lines_btn = QPushButton("Discard Lines")
                 self._discard_lines_btn.setFixedHeight(22)
-                self._discard_lines_btn.setStyleSheet(
-                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
-                )
+                self._discard_lines_btn.setStyleSheet(_btn_ss(danger_fg))
                 self._discard_lines_btn.clicked.connect(
                     self._on_discard_lines_action
                 )
@@ -217,9 +232,7 @@ class HunkWidget(QWidget):
             if not is_staged:
                 discard_btn = QPushButton("Discard Hunk")
                 discard_btn.setFixedHeight(22)
-                discard_btn.setStyleSheet(
-                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
-                )
+                discard_btn.setStyleSheet(_btn_ss(danger_fg))
                 discard_btn.clicked.connect(
                     lambda: self.discard_clicked.emit(self._hunk_index)
                 )
@@ -229,7 +242,7 @@ class HunkWidget(QWidget):
             action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
             btn = QPushButton(action_text)
             btn.setFixedHeight(22)
-            btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            btn.setStyleSheet(_btn_ss())
             btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
             header.addWidget(btn)
         else:
@@ -502,9 +515,7 @@ class SplitHunkWidget(QWidget):
                 danger_fg = colors["danger_fg"].name()
                 discard_btn = QPushButton("Discard Hunk")
                 discard_btn.setFixedHeight(22)
-                discard_btn.setStyleSheet(
-                    f"font-size: 11px; padding: 0 8px; color: {danger_fg};"
-                )
+                discard_btn.setStyleSheet(_btn_ss(danger_fg))
                 discard_btn.clicked.connect(
                     lambda: self.discard_clicked.emit(self._hunk_index)
                 )
@@ -513,7 +524,7 @@ class SplitHunkWidget(QWidget):
             action_text = "Unstage Hunk" if is_staged else "Stage Hunk"
             btn = QPushButton(action_text)
             btn.setFixedHeight(22)
-            btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+            btn.setStyleSheet(_btn_ss())
             btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
             header.addWidget(btn)
         outer.addLayout(header)
@@ -731,7 +742,7 @@ class DiffViewer(QWidget):
 
         self._external_btn = QPushButton("External Diff")
         self._external_btn.setFixedHeight(22)
-        self._external_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._external_btn.setStyleSheet(_btn_ss())
         self._external_btn.clicked.connect(self.external_diff_requested)
         self._external_btn.setToolTip("Open in external diff tool")
         header.addWidget(self._external_btn)
@@ -739,7 +750,7 @@ class DiffViewer(QWidget):
         self._mode_btn = QPushButton("Split")
         self._mode_btn.setFixedHeight(22)
         self._mode_btn.setFixedWidth(60)
-        self._mode_btn.setStyleSheet("font-size: 11px;")
+        self._mode_btn.setStyleSheet(_btn_ss())
         self._mode_btn.clicked.connect(self._toggle_split_mode)
         header.addWidget(self._mode_btn)
         layout.addLayout(header)
@@ -756,7 +767,7 @@ class DiffViewer(QWidget):
         self._prev_btn = QPushButton("\u25b2 Prev")
         self._prev_btn.setFixedHeight(22)
         self._prev_btn.setFixedWidth(70)
-        self._prev_btn.setStyleSheet("font-size: 11px;")
+        self._prev_btn.setStyleSheet(_btn_ss())
         self._prev_btn.clicked.connect(self._on_prev_hunk)
         self._prev_btn.setEnabled(False)
         nav.addWidget(self._prev_btn)
@@ -764,7 +775,7 @@ class DiffViewer(QWidget):
         self._next_btn = QPushButton("\u25bc Next")
         self._next_btn.setFixedHeight(22)
         self._next_btn.setFixedWidth(70)
-        self._next_btn.setStyleSheet("font-size: 11px;")
+        self._next_btn.setStyleSheet(_btn_ss())
         self._next_btn.clicked.connect(self._on_next_hunk)
         self._next_btn.setEnabled(False)
         nav.addWidget(self._next_btn)
@@ -772,7 +783,7 @@ class DiffViewer(QWidget):
         # Batch action button for selected hunks
         self._batch_btn = QPushButton("Stage Selected")
         self._batch_btn.setFixedHeight(22)
-        self._batch_btn.setStyleSheet("font-size: 11px; padding: 0 8px;")
+        self._batch_btn.setStyleSheet(_btn_ss())
         self._batch_btn.clicked.connect(self._on_batch_action)
         self._batch_btn.hide()
         nav.addWidget(self._batch_btn)
@@ -781,9 +792,7 @@ class DiffViewer(QWidget):
         self._batch_discard_btn = QPushButton("Discard Selected")
         self._batch_discard_btn.setFixedHeight(22)
         danger_color = get_theme_colors()["danger_fg"].name()
-        self._batch_discard_btn.setStyleSheet(
-            f"font-size: 11px; padding: 0 8px; color: {danger_color};"
-        )
+        self._batch_discard_btn.setStyleSheet(_btn_ss(danger_color))
         self._batch_discard_btn.clicked.connect(self._on_batch_discard)
         self._batch_discard_btn.hide()
         nav.addWidget(self._batch_discard_btn)
@@ -793,21 +802,22 @@ class DiffViewer(QWidget):
         self._ws_toggle.setFixedHeight(22)
         self._ws_toggle.setFixedWidth(36)
         self._ws_toggle.setCheckable(True)
-        self._ws_toggle.setStyleSheet("font-size: 11px;")
+        self._ws_toggle.setStyleSheet(_btn_ss())
         self._ws_toggle.setToolTip("Ignore whitespace changes")
         self._ws_toggle.toggled.connect(self.whitespace_toggled)
         nav.addWidget(self._ws_toggle)
 
         # Context lines spinner
         ctx_label = QLabel("Ctx:")
-        ctx_label.setStyleSheet("font-size: 11px;")
+        fg = "#cccccc" if is_dark_theme() else "#24292e"
+        ctx_label.setStyleSheet(f"font-size: 11px; color: {fg};")
         nav.addWidget(ctx_label)
         self._ctx_spinner = QSpinBox()
         self._ctx_spinner.setRange(1, 20)
         self._ctx_spinner.setValue(3)
         self._ctx_spinner.setFixedHeight(22)
         self._ctx_spinner.setFixedWidth(50)
-        self._ctx_spinner.setStyleSheet("font-size: 11px;")
+        self._ctx_spinner.setStyleSheet(_btn_ss())
         self._ctx_spinner.setToolTip("Number of context lines")
         self._ctx_spinner.valueChanged.connect(self.context_lines_changed)
         nav.addWidget(self._ctx_spinner)
@@ -817,7 +827,7 @@ class DiffViewer(QWidget):
         self._wrap_btn.setFixedHeight(22)
         self._wrap_btn.setFixedWidth(42)
         self._wrap_btn.setCheckable(True)
-        self._wrap_btn.setStyleSheet("font-size: 11px;")
+        self._wrap_btn.setStyleSheet(_btn_ss())
         self._wrap_btn.setToolTip("Toggle word wrap")
         self._wrap_btn.toggled.connect(self.word_wrap_toggled)
         nav.addWidget(self._wrap_btn)

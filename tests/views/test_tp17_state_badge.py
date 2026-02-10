@@ -20,4 +20,7 @@ def test_confirm_destructive_returns_true_when_disabled(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
     window._settings_mgr.confirm_destructive_ops = False
-    assert window._confirm_destructive("Test message") is True
+    try:
+        assert window._confirm_destructive("Test message") is True
+    finally:
+        window._settings_mgr.confirm_destructive_ops = True

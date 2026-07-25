@@ -249,6 +249,38 @@ QTabBar::tab:selected {
     border-bottom-color: #1e1e1e;
 }
 
+/* Repository tabs (multi-repo bar above main content) */
+#repoTabBar {
+    background-color: #252526;
+    border-bottom: 1px solid #3c3c3c;
+}
+
+#repoTabBar::tab {
+    background-color: #2d2d2d;
+    border: 1px solid #3c3c3c;
+    border-bottom: none;
+    padding: 4px 12px;
+    margin-right: 2px;
+    color: #969696;
+}
+
+#repoTabBar::tab:selected {
+    background-color: #094771;
+    color: #ffffff;
+    border-color: #094771;
+    font-weight: bold;
+}
+
+#repoTabBar::tab:hover {
+    background-color: #3c3c3c;
+    color: #cccccc;
+}
+
+#repoTabBar::tab:selected:hover {
+    background-color: #0d5f8f;
+    color: #ffffff;
+}
+
 /* Scroll Bars */
 QScrollBar:vertical {
     background-color: #1e1e1e;

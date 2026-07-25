@@ -437,6 +437,7 @@ class MainWindow(QMainWindow):
 
         # Tab bar above the splitter
         self._tab_bar = QTabBar()
+        self._tab_bar.setObjectName("repoTabBar")
         self._tab_bar.setTabsClosable(True)
         self._tab_bar.setMovable(True)
         self._tab_bar.setExpanding(False)

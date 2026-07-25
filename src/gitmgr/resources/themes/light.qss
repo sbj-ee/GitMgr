@@ -34,8 +34,8 @@ QMenu::separator {
 QToolBar {
     background-color: #f6f8fa;
     border-bottom: 1px solid #d0d7de;
-    spacing: 4px;
-    padding: 2px;
+    spacing: 2px;
+    padding: 1px;
     color: #24292e;
 }
 
@@ -48,9 +48,10 @@ QToolBar::separator {
 QToolButton {
     background-color: #f6f8fa;
     border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 4px 8px;
+    border-radius: 3px;
+    padding: 2px 6px;
     color: #24292e;
+    min-height: 20px;
 }
 
 QToolButton:hover {
@@ -77,11 +78,31 @@ QSplitter::handle {
 }
 
 QSplitter::handle:horizontal {
-    width: 1px;
+    width: 3px;
 }
 
 QSplitter::handle:vertical {
-    height: 1px;
+    height: 3px;
+}
+
+QGroupBox {
+    margin-top: 6px;
+    padding-top: 4px;
+    font-weight: bold;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    padding: 0 4px;
+}
+
+QTreeWidget::item {
+    padding: 1px 0;
+}
+
+QListView::item, QListWidget::item {
+    padding: 1px 4px;
 }
 
 /* Tree Widget (Sidebar) */
@@ -130,7 +151,7 @@ QTableView::item:selected, QTableWidget::item:selected {
 QHeaderView::section {
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
-    padding: 4px;
+    padding: 2px 4px;
     color: #24292e;
 }
 
@@ -139,15 +160,17 @@ QPlainTextEdit, QTextEdit {
     background-color: #ffffff;
     border: 1px solid #d0d7de;
     color: #24292e;
+    padding: 2px;
 }
 
 /* Line Edits */
 QLineEdit {
     background-color: #ffffff;
     border: 1px solid #d0d7de;
-    border-radius: 4px;
-    padding: 4px 8px;
+    border-radius: 3px;
+    padding: 2px 6px;
     color: #24292e;
+    min-height: 20px;
 }
 
 QLineEdit:focus {
@@ -158,9 +181,10 @@ QLineEdit:focus {
 QPushButton {
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
-    border-radius: 4px;
-    padding: 4px 12px;
+    border-radius: 3px;
+    padding: 2px 8px;
     color: #24292e;
+    min-height: 22px;
 }
 
 QPushButton:hover {
@@ -186,9 +210,10 @@ QLabel {
 QComboBox {
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
-    border-radius: 4px;
-    padding: 4px 8px;
+    border-radius: 3px;
+    padding: 2px 6px;
     color: #24292e;
+    min-height: 20px;
 }
 
 /* Check Boxes */
@@ -204,7 +229,7 @@ QTabWidget::pane {
 QTabBar::tab {
     background-color: #f6f8fa;
     border: 1px solid #d0d7de;
-    padding: 6px 12px;
+    padding: 3px 8px;
     color: #24292e;
 }
 

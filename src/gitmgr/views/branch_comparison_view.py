@@ -24,6 +24,7 @@ from gitmgr.models.commit_log_model import (
     CommitLogModel,
     CommitLogRole,
 )
+from gitmgr.utils.constants import apply_compact_layout
 
 
 class BranchComparisonView(QWidget):
@@ -43,6 +44,7 @@ class BranchComparisonView(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
+        apply_compact_layout(layout)
 
         # Branch selector row
         selector = QHBoxLayout()
@@ -114,6 +116,8 @@ class BranchComparisonView(QWidget):
         bottom_layout.addWidget(self._table_b)
         splitter.addWidget(bottom_widget)
 
+        splitter.setHandleWidth(3)
+        splitter.setSizes([240, 240])
         layout.addWidget(splitter)
 
         self._configure_columns(self._table_a)

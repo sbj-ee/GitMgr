@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from gitmgr.core.datatypes import PullRequestDetails, PullRequestInfo
 from gitmgr.views.pullrequest_detail_view import PullRequestDetailPanel
+from gitmgr.utils.constants import apply_compact_layout
 
 
 class PullRequestListView(QWidget):
@@ -167,15 +168,17 @@ class PullRequestView(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        apply_compact_layout(layout)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(3)
         self._list = PullRequestListView()
         self._detail = PullRequestDetailPanel()
         splitter.addWidget(self._list)
         splitter.addWidget(self._detail)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 4)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+        splitter.setSizes([280, 420])
         layout.addWidget(splitter)
 
         self._list.create_pr_requested.connect(self.create_pr_requested)

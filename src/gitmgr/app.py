@@ -112,6 +112,13 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
 
+    from gitmgr.constants import UI_FONT_SIZE
+    from PySide6.QtGui import QFont
+
+    app_font = QFont()
+    app_font.setPointSize(UI_FONT_SIZE)
+    app.setFont(app_font)
+
     # Apply saved theme
     from gitmgr.utils.theme import apply_theme, current_theme
     apply_theme(current_theme())

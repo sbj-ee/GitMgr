@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QSizePolicy,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
@@ -35,6 +36,7 @@ from gitmgr.models.file_status_model import (
     FileStatusRole,
     _get_status_icon,
 )
+from gitmgr.utils.constants import apply_compact_layout
 
 _MIME_TYPE = "application/x-gitmgr-files"
 _MIME_SOURCE = "application/x-gitmgr-source"
@@ -212,9 +214,10 @@ class WorkingCopyView(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        apply_compact_layout(layout)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setHandleWidth(3)
 
         # ── Unstaged section ──
         unstaged_widget = QWidget()
@@ -390,13 +393,28 @@ class WorkingCopyView(QWidget):
         self._empty_label = QLabel("No local changes")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.setStyleSheet(
-            "color: #888; font-size: 16px; font-style: italic;"
+            "color: #888; font-size: 12px; font-style: italic;"
         )
 
         self._content_stack = QStackedWidget()
         self._content_stack.addWidget(splitter)       # page 0 = content
         self._content_stack.addWidget(self._empty_label)  # page 1 = empty
-        layout.addWidget(self._content_stack)
+        layout.addWidget(self._content_stack, stretch=1)
+
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([380, 220])
+
+    def attach_commit_panel(self, panel: QWidget):
+        """Place the commit panel below the file lists (working copy only)."""
+        layout = self.layout()
+        if layout is None:
+            return
+        panel.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Maximum,
+        )
+        layout.addWidget(panel, stretch=0)
 
     # ── Refresh / Data ───────────────────────────────────────────────
 

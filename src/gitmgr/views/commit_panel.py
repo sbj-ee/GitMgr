@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.utils.settings import SettingsManager
+from gitmgr.utils.constants import apply_compact_layout
 
 MAX_MESSAGE_HISTORY = 20
 
@@ -41,7 +42,7 @@ class CommitPanel(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        apply_compact_layout(layout)
 
         label = QLabel("Commit Message")
         label.setStyleSheet("font-weight: bold;")
@@ -69,7 +70,7 @@ class CommitPanel(QWidget):
             "First line is the subject (keep under 72 chars).\n"
             "Add a blank line then a longer description."
         )
-        self._message_edit.setMaximumHeight(120)
+        self._message_edit.setMaximumHeight(96)
         self._message_edit.textChanged.connect(self._on_text_changed)
         layout.addWidget(self._message_edit)
 

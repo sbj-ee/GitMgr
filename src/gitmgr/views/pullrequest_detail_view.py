@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import PullRequestDetails, PullRequestInfo
+from gitmgr.utils.constants import apply_compact_layout
 
 
 class PullRequestDetailPanel(QWidget):
@@ -49,7 +50,7 @@ class PullRequestDetailPanel(QWidget):
 
     def _setup_ui(self):
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
+        apply_compact_layout(outer)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -59,12 +60,13 @@ class PullRequestDetailPanel(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         layout = QVBoxLayout(content)
+        layout.setSpacing(3)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         self._title_label = QLabel("Select a pull request")
         self._title_label.setWordWrap(True)
         font = self._title_label.font()
         font.setBold(True)
-        font.setPointSize(font.pointSize() + 1)
         self._title_label.setFont(font)
         layout.addWidget(self._title_label)
 
@@ -94,7 +96,7 @@ class PullRequestDetailPanel(QWidget):
         body_layout = QVBoxLayout(body_group)
         self._body_view = QPlainTextEdit()
         self._body_view.setReadOnly(True)
-        self._body_view.setMaximumHeight(160)
+        self._body_view.setMaximumHeight(120)
         body_layout.addWidget(self._body_view)
         layout.addWidget(body_group)
 
@@ -102,7 +104,7 @@ class PullRequestDetailPanel(QWidget):
         comments_layout = QVBoxLayout(comments_group)
         self._comments_view = QPlainTextEdit()
         self._comments_view.setReadOnly(True)
-        self._comments_view.setMaximumHeight(180)
+        self._comments_view.setMaximumHeight(140)
         comments_layout.addWidget(self._comments_view)
         layout.addWidget(comments_group)
 
@@ -110,7 +112,7 @@ class PullRequestDetailPanel(QWidget):
         review_layout = QVBoxLayout(review_group)
         self._review_body = QPlainTextEdit()
         self._review_body.setPlaceholderText("Review comment (optional)...")
-        self._review_body.setMaximumHeight(80)
+        self._review_body.setMaximumHeight(56)
         review_layout.addWidget(self._review_body)
 
         review_buttons = QHBoxLayout()
@@ -139,7 +141,7 @@ class PullRequestDetailPanel(QWidget):
         comment_layout = QVBoxLayout(comment_group)
         self._comment_body = QPlainTextEdit()
         self._comment_body.setPlaceholderText("Add a comment...")
-        self._comment_body.setMaximumHeight(80)
+        self._comment_body.setMaximumHeight(56)
         comment_layout.addWidget(self._comment_body)
 
         self._comment_btn = QPushButton("Post Comment")

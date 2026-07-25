@@ -30,9 +30,12 @@ from PySide6.QtWidgets import (
 from gitmgr.constants import (
     APP_DISPLAY_NAME,
     CENTER_PANEL_MIN_WIDTH,
+    COMMIT_PANEL_MAX_HEIGHT,
+    RIGHT_PANEL_DEFAULT_WIDTH,
     RIGHT_PANEL_MIN_WIDTH,
     SIDEBAR_DEFAULT_WIDTH,
     SIDEBAR_MIN_WIDTH,
+    SPLITTER_HANDLE_WIDTH,
     STATUS_DEBOUNCE_MS,
 )
 from gitmgr.core.blame_engine import BlameEngine
@@ -360,13 +363,13 @@ class MainWindow(QMainWindow):
         self._grep_panel.result_selected.connect(self._on_grep_result_selected)
         self._center_stack.addWidget(self._grep_panel)
 
-        center_layout.addWidget(self._center_stack, stretch=3)
+        center_layout.addWidget(self._center_stack, stretch=1)
 
-        # Commit panel at bottom of center
         self._commit_panel = CommitPanel()
+        self._commit_panel.setMaximumHeight(COMMIT_PANEL_MAX_HEIGHT)
         self._commit_panel.commit_requested.connect(self._on_commit)
         self._commit_panel.amend_toggled.connect(self._on_amend_toggled)
-        center_layout.addWidget(self._commit_panel, stretch=1)
+        self._working_copy.attach_commit_panel(self._commit_panel)
 
         center_widget.setMinimumWidth(CENTER_PANEL_MIN_WIDTH)
 
@@ -415,8 +418,20 @@ class MainWindow(QMainWindow):
         self._main_splitter.addWidget(center_widget)
         self._main_splitter.addWidget(self._right_stack)
 
-        # Set initial sizes (sidebar:center:right = 220:400:380)
-        self._main_splitter.setSizes([SIDEBAR_DEFAULT_WIDTH, 400, 380])
+        self._main_splitter.setHandleWidth(SPLITTER_HANDLE_WIDTH)
+        self._main_splitter.setStretchFactor(0, 0)
+        self._main_splitter.setStretchFactor(1, 5)
+        self._main_splitter.setStretchFactor(2, 4)
+        self._main_splitter.setCollapsible(0, False)
+        self._main_splitter.setCollapsible(1, False)
+        self._main_splitter.setCollapsible(2, True)
+
+        self._saved_right_width = RIGHT_PANEL_DEFAULT_WIDTH
+        self._main_splitter.setSizes([
+            SIDEBAR_DEFAULT_WIDTH,
+            480,
+            RIGHT_PANEL_DEFAULT_WIDTH,
+        ])
 
         # Tab bar above the splitter
         self._tab_bar = QTabBar()
@@ -450,6 +465,46 @@ class MainWindow(QMainWindow):
         root_layout.addLayout(tab_row)
         root_layout.addWidget(self._main_splitter)
         self.setCentralWidget(root_widget)
+        self._apply_layout_for_center_page(self._center_stack.currentIndex())
+
+    def _pages_with_right_panel(self) -> set[int]:
+        """Center pages that use the right-hand diff/detail column."""
+        return {
+            self._center_stack.indexOf(self._working_copy),
+            self._center_stack.indexOf(self._history_view),
+        }
+
+    def _apply_layout_for_center_page(self, page_index: int):
+        """Rebalance columns so each view gets appropriate space."""
+        show_right = page_index in self._pages_with_right_panel()
+        main_sizes = self._main_splitter.sizes()
+        if len(main_sizes) < 3:
+            main_sizes = [
+                SIDEBAR_DEFAULT_WIDTH,
+                480,
+                self._saved_right_width,
+            ]
+
+        sidebar_w = max(main_sizes[0], SIDEBAR_MIN_WIDTH)
+        center_w = main_sizes[1]
+        right_w = main_sizes[2]
+
+        if show_right:
+            self._right_stack.show()
+            if right_w <= 0:
+                right_w = max(self._saved_right_width, RIGHT_PANEL_MIN_WIDTH)
+                center_w = max(CENTER_PANEL_MIN_WIDTH, center_w - right_w // 3)
+            self._main_splitter.setSizes([sidebar_w, center_w, right_w])
+            return
+
+        if right_w > 0:
+            self._saved_right_width = right_w
+        self._right_stack.hide()
+        self._main_splitter.setSizes([
+            sidebar_w,
+            max(CENTER_PANEL_MIN_WIDTH, center_w + right_w),
+            0,
+        ])
 
     def _setup_menus(self):
         """Create the menu bar."""
@@ -806,6 +861,7 @@ class MainWindow(QMainWindow):
         splitter_state = self._settings.value("mainwindow/splitter")
         if splitter_state:
             self._main_splitter.restoreState(splitter_state)
+        self._apply_layout_for_center_page(self._center_stack.currentIndex())
 
     def _setup_command_palette(self):
         """Create the command palette and register all commands."""
@@ -1184,6 +1240,7 @@ class MainWindow(QMainWindow):
         self._center_stack.setCurrentIndex(state["center_page_index"])
         self._right_stack.setCurrentIndex(state["right_page_index"])
         self._commit_panel.set_message_draft(state["commit_draft"])
+        self._apply_layout_for_center_page(state["center_page_index"])
         self._nav_back = list(state.get("nav_back", []))
         self._nav_forward = list(state.get("nav_forward", []))
         self._update_nav_actions()
@@ -1216,6 +1273,9 @@ class MainWindow(QMainWindow):
             self._repo_path = None
             self._repo = None
             self._center_stack.setCurrentWidget(self._welcome_view)
+            self._apply_layout_for_center_page(
+                self._center_stack.indexOf(self._welcome_view)
+            )
             self._auto_fetch_timer.stop()
             self.setWindowTitle(APP_DISPLAY_NAME)
             self._commit_panel.clear_message()
@@ -1294,6 +1354,7 @@ class MainWindow(QMainWindow):
 
         # Show working copy view
         self._center_stack.setCurrentIndex(0)
+        self._apply_layout_for_center_page(0)
 
         # Check for detached HEAD
         self._check_detached_head()
@@ -3753,6 +3814,7 @@ class MainWindow(QMainWindow):
         if current != index:
             self._push_navigation()
         self._center_stack.setCurrentIndex(index)
+        self._apply_layout_for_center_page(index)
 
     @Slot()
     def _nav_go_back(self):
@@ -3762,6 +3824,7 @@ class MainWindow(QMainWindow):
         self._nav_forward.append(self._capture_nav_context())
         page_idx, ctx = self._nav_back.pop()
         self._center_stack.setCurrentIndex(page_idx)
+        self._apply_layout_for_center_page(page_idx)
         self._update_nav_actions()
 
     @Slot()
@@ -3772,6 +3835,7 @@ class MainWindow(QMainWindow):
         self._nav_back.append(self._capture_nav_context())
         page_idx, ctx = self._nav_forward.pop()
         self._center_stack.setCurrentIndex(page_idx)
+        self._apply_layout_for_center_page(page_idx)
         self._update_nav_actions()
 
     def _update_nav_actions(self):

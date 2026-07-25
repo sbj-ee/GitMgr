@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 from gitmgr.core.datatypes import CommitInfo, DiffFileInfo, FileEntry, FileStatus
 from gitmgr.models.file_status_model import FileStatusModel
 from gitmgr.views.diff_viewer import DiffViewer
-from gitmgr.utils.constants import mono_font
+from gitmgr.utils.constants import apply_compact_layout, mono_font
 
 
 class FileStatsDelegate(QStyledItemDelegate):
@@ -102,11 +102,12 @@ class CommitDetailView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setHandleWidth(3)
 
         # Top: commit metadata
         meta_widget = QWidget()
         meta_layout = QVBoxLayout(meta_widget)
-        meta_layout.setContentsMargins(8, 8, 8, 4)
+        apply_compact_layout(meta_layout)
 
         # SHA row with copy button
         sha_row = QHBoxLayout()
@@ -176,7 +177,10 @@ class CommitDetailView(QWidget):
         self._diff_viewer.set_read_only(True)
         splitter.addWidget(self._diff_viewer)
 
-        splitter.setSizes([100, 120, 300])
+        splitter.setSizes([72, 96, 400])
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(2, 4)
         layout.addWidget(splitter)
 
     def display_commit(

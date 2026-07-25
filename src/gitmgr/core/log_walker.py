@@ -59,6 +59,36 @@ class LogWalker:
 
         return commits
 
+    def walk_after(self, after_oid: str, max_count: int = 500) -> list[CommitInfo]:
+        """Return commits older than ``after_oid`` (exclusive).
+
+        More efficient than ``skip`` for paginated history loading because
+        each page continues from the previous batch instead of re-walking
+        from HEAD.
+        """
+        if self._repo.head_is_unborn:
+            return []
+
+        try:
+            start_oid = pygit2.Oid(hex=after_oid)
+        except ValueError as exc:
+            raise RepositoryError(f"Invalid OID: {after_oid}") from exc
+
+        walker = self._repo.walk(
+            self._repo.head.target, pygit2.GIT_SORT_TIME
+        )
+        commits: list[CommitInfo] = []
+        passed = False
+        for commit in walker:
+            if not passed:
+                if commit.id == start_oid:
+                    passed = True
+                continue
+            commits.append(self._make_commit_info(commit))
+            if len(commits) >= max_count:
+                break
+        return commits
+
     def walk_all_branches(self, max_count: int = 500) -> list[CommitInfo]:
         """Walk commits from all branch tips, deduplicating.
 

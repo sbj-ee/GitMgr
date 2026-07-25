@@ -1,4 +1,4 @@
-"""Conflict resolution view for merge conflicts."""
+"""Conflict resolution view with a guided merge-conflict wizard."""
 
 from __future__ import annotations
 
@@ -10,20 +10,18 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
-from gitmgr.utils.constants import mono_font as make_mono_font
+from gitmgr.utils.constants import apply_compact_layout, mono_font as make_mono_font
 
 
 class ConflictView(QWidget):
-    """View for resolving merge conflicts.
-
-    Shows conflicting files, their ours/theirs content, and a
-    result editor for manual resolution.
+    """Guided wizard for resolving merge conflicts file by file.
 
     Signals:
         conflict_resolved(str, bytes): File path and resolved content.
@@ -34,66 +32,99 @@ class ConflictView(QWidget):
     conflict_resolved = Signal(str, bytes)
     merge_aborted = Signal()
     merge_completed = Signal()
-    external_merge_requested = Signal(str)  # file path
+    external_merge_requested = Signal(str)
     resolve_all_ours_requested = Signal()
     resolve_all_theirs_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._conflicts: list[dict] = []
+        self._ordered_paths: list[str] = []
         self._current_path: str | None = None
         self._setup_ui()
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        apply_compact_layout(layout)
 
-        # Header with conflict count and action buttons
-        header = QHBoxLayout()
-        self._header_label = QLabel("Merge Conflicts")
-        self._header_label.setStyleSheet("font-weight: bold; font-size: 13px;")
-        header.addWidget(self._header_label)
-        header.addStretch()
+        self._header_label = QLabel("Merge Conflict Resolution")
+        self._header_label.setStyleSheet("font-weight: bold;")
+        layout.addWidget(self._header_label)
 
+        self._progress_bar = QProgressBar()
+        self._progress_bar.setRange(0, 100)
+        self._progress_bar.setTextVisible(True)
+        layout.addWidget(self._progress_bar)
+
+        self._step_label = QLabel("Select a conflicting file to begin.")
+        self._step_label.setWordWrap(True)
+        layout.addWidget(self._step_label)
+
+        nav_row = QHBoxLayout()
+        self._prev_btn = QPushButton("Previous File")
+        self._prev_btn.clicked.connect(self._go_previous_file)
+        nav_row.addWidget(self._prev_btn)
+
+        self._next_btn = QPushButton("Next File")
+        self._next_btn.clicked.connect(self._go_next_file)
+        nav_row.addWidget(self._next_btn)
+        nav_row.addStretch()
+
+        self._use_ours_btn = QPushButton("Use Ours")
+        self._use_ours_btn.clicked.connect(self._resolve_with_ours)
+        nav_row.addWidget(self._use_ours_btn)
+
+        self._use_theirs_btn = QPushButton("Use Theirs")
+        self._use_theirs_btn.clicked.connect(self._resolve_with_theirs)
+        nav_row.addWidget(self._use_theirs_btn)
+
+        self._resolve_btn = QPushButton("Mark Resolved")
+        self._resolve_btn.setEnabled(False)
+        self._resolve_btn.clicked.connect(self._on_resolve)
+        nav_row.addWidget(self._resolve_btn)
+
+        self._external_merge_btn = QPushButton("Open in Merge Tool")
+        self._external_merge_btn.setEnabled(False)
+        self._external_merge_btn.clicked.connect(self._on_external_merge)
+        nav_row.addWidget(self._external_merge_btn)
+        layout.addLayout(nav_row)
+
+        batch_row = QHBoxLayout()
         self._use_ours_all_btn = QPushButton("Use Ours for All")
         self._use_ours_all_btn.clicked.connect(self.resolve_all_ours_requested)
-        header.addWidget(self._use_ours_all_btn)
+        batch_row.addWidget(self._use_ours_all_btn)
 
         self._use_theirs_all_btn = QPushButton("Use Theirs for All")
         self._use_theirs_all_btn.clicked.connect(self.resolve_all_theirs_requested)
-        header.addWidget(self._use_theirs_all_btn)
+        batch_row.addWidget(self._use_theirs_all_btn)
+        batch_row.addStretch()
 
         self._abort_btn = QPushButton("Abort Merge")
         self._abort_btn.clicked.connect(self.merge_aborted)
-        header.addWidget(self._abort_btn)
+        batch_row.addWidget(self._abort_btn)
 
         self._commit_btn = QPushButton("Complete Merge")
         self._commit_btn.setEnabled(False)
         self._commit_btn.clicked.connect(self.merge_completed)
-        header.addWidget(self._commit_btn)
+        batch_row.addWidget(self._commit_btn)
+        layout.addLayout(batch_row)
 
-        layout.addLayout(header)
-
-        # Main splitter: file list on left, editors on right
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(3)
 
-        # File list
         file_widget = QWidget()
         file_layout = QVBoxLayout(file_widget)
         file_layout.setContentsMargins(0, 0, 0, 0)
-        file_layout.addWidget(QLabel("Conflicting Files:"))
-
+        file_layout.addWidget(QLabel("Conflicting Files"))
         self._file_list = QListWidget()
         self._file_list.currentItemChanged.connect(self._on_file_selected)
         file_layout.addWidget(self._file_list)
         splitter.addWidget(file_widget)
 
-        # Editor area
         editor_widget = QWidget()
         editor_layout = QVBoxLayout(editor_widget)
         editor_layout.setContentsMargins(0, 0, 0, 0)
 
-        # Resolution strategy selector
         strategy_row = QHBoxLayout()
         strategy_row.addWidget(QLabel("Resolve with:"))
         self._strategy_combo = QComboBox()
@@ -101,70 +132,61 @@ class ConflictView(QWidget):
         self._strategy_combo.currentIndexChanged.connect(self._on_strategy_changed)
         strategy_row.addWidget(self._strategy_combo)
         strategy_row.addStretch()
-
-        self._external_merge_btn = QPushButton("Open in Merge Tool")
-        self._external_merge_btn.setEnabled(False)
-        self._external_merge_btn.clicked.connect(self._on_external_merge)
-        strategy_row.addWidget(self._external_merge_btn)
-
-        self._resolve_btn = QPushButton("Mark Resolved")
-        self._resolve_btn.setEnabled(False)
-        self._resolve_btn.clicked.connect(self._on_resolve)
-        strategy_row.addWidget(self._resolve_btn)
         editor_layout.addLayout(strategy_row)
 
-        # Three-pane editor: ours | result | theirs
         pane_splitter = QSplitter(Qt.Orientation.Horizontal)
+        pane_splitter.setHandleWidth(3)
+        mono = make_mono_font()
 
-        mono_font = make_mono_font()
-
-        # Ours pane
         ours_widget = QWidget()
         ours_layout = QVBoxLayout(ours_widget)
         ours_layout.setContentsMargins(0, 0, 0, 0)
-        ours_layout.addWidget(QLabel("Ours (current branch):"))
+        ours_layout.addWidget(QLabel("Ours (current branch)"))
         self._ours_editor = QPlainTextEdit()
         self._ours_editor.setReadOnly(True)
-        self._ours_editor.setFont(mono_font)
+        self._ours_editor.setFont(mono)
         ours_layout.addWidget(self._ours_editor)
         pane_splitter.addWidget(ours_widget)
 
-        # Result pane (editable)
         result_widget = QWidget()
         result_layout = QVBoxLayout(result_widget)
         result_layout.setContentsMargins(0, 0, 0, 0)
-        result_layout.addWidget(QLabel("Result:"))
+        result_layout.addWidget(QLabel("Result"))
         self._result_editor = QPlainTextEdit()
-        self._result_editor.setFont(mono_font)
+        self._result_editor.setFont(mono)
         result_layout.addWidget(self._result_editor)
         pane_splitter.addWidget(result_widget)
 
-        # Theirs pane
         theirs_widget = QWidget()
         theirs_layout = QVBoxLayout(theirs_widget)
         theirs_layout.setContentsMargins(0, 0, 0, 0)
-        theirs_layout.addWidget(QLabel("Theirs (incoming branch):"))
+        theirs_layout.addWidget(QLabel("Theirs (incoming branch)"))
         self._theirs_editor = QPlainTextEdit()
         self._theirs_editor.setReadOnly(True)
-        self._theirs_editor.setFont(mono_font)
+        self._theirs_editor.setFont(mono)
         theirs_layout.addWidget(self._theirs_editor)
         pane_splitter.addWidget(theirs_widget)
 
+        pane_splitter.setSizes([280, 360, 280])
         editor_layout.addWidget(pane_splitter)
         splitter.addWidget(editor_widget)
+        splitter.setSizes([220, 700])
+        layout.addWidget(splitter, stretch=1)
 
-        # Set initial splitter sizes (file list:editor = 200:600)
-        splitter.setSizes([200, 600])
+        self._update_wizard_state()
 
-        layout.addWidget(splitter)
+    @property
+    def total_conflicts(self) -> int:
+        return len(self._ordered_paths)
+
+    @property
+    def remaining_conflicts(self) -> int:
+        return len(self._conflicts)
 
     def set_conflicts(self, conflicts: list[dict]):
-        """Set the list of conflicting files.
-
-        Each dict has keys: path, ancestor (bytes|None), ours (bytes|None),
-        theirs (bytes|None).
-        """
-        self._conflicts = conflicts
+        """Load conflicting files into the wizard."""
+        self._conflicts = list(conflicts)
+        self._ordered_paths = [c["path"] for c in conflicts]
         self._file_list.clear()
         self._current_path = None
 
@@ -173,17 +195,18 @@ class ConflictView(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, conflict["path"])
             self._file_list.addItem(item)
 
-        count = len(conflicts)
-        self._header_label.setText(f"Merge Conflicts ({count} file(s))")
-        self._commit_btn.setEnabled(count == 0)
-
         self._ours_editor.clear()
         self._result_editor.clear()
         self._theirs_editor.clear()
         self._resolve_btn.setEnabled(False)
+        self._external_merge_btn.setEnabled(False)
+
+        if self._file_list.count() > 0:
+            self._file_list.setCurrentRow(0)
+        self._update_wizard_state()
 
     def mark_resolved(self, path: str):
-        """Remove a resolved file from the list."""
+        """Remove a resolved file and advance to the next conflict."""
         for i in range(self._file_list.count()):
             item = self._file_list.item(i)
             if item and item.data(Qt.ItemDataRole.UserRole) == path:
@@ -191,9 +214,6 @@ class ConflictView(QWidget):
                 break
 
         self._conflicts = [c for c in self._conflicts if c["path"] != path]
-        remaining = len(self._conflicts)
-        self._header_label.setText(f"Merge Conflicts ({remaining} file(s))")
-        self._commit_btn.setEnabled(remaining == 0)
 
         if self._current_path == path:
             self._current_path = None
@@ -201,11 +221,86 @@ class ConflictView(QWidget):
             self._result_editor.clear()
             self._theirs_editor.clear()
             self._resolve_btn.setEnabled(False)
+            self._external_merge_btn.setEnabled(False)
+
+        if self._file_list.count() > 0:
+            next_row = min(self._file_list.currentRow(), self._file_list.count() - 1)
+            if next_row < 0:
+                next_row = 0
+            self._file_list.setCurrentRow(next_row)
+        self._update_wizard_state()
+
+    def clear(self):
+        """Reset the wizard."""
+        self._conflicts = []
+        self._ordered_paths = []
+        self._current_path = None
+        self._file_list.clear()
+        self._ours_editor.clear()
+        self._result_editor.clear()
+        self._theirs_editor.clear()
+        self._resolve_btn.setEnabled(False)
+        self._external_merge_btn.setEnabled(False)
+        self._update_wizard_state()
+
+    def _update_wizard_state(self):
+        total = self.total_conflicts
+        remaining = self.remaining_conflicts
+        resolved = max(total - remaining, 0)
+
+        if total == 0:
+            self._header_label.setText("Merge Conflict Resolution")
+            self._progress_bar.setValue(0)
+            self._progress_bar.setFormat("No conflicts loaded")
+            self._step_label.setText("Select a conflicting file to begin.")
+            self._commit_btn.setEnabled(False)
+            self._prev_btn.setEnabled(False)
+            self._next_btn.setEnabled(False)
+            self._use_ours_btn.setEnabled(False)
+            self._use_theirs_btn.setEnabled(False)
+            return
+
+        if remaining == 0:
+            self._progress_bar.setValue(100)
+            self._progress_bar.setFormat("All conflicts resolved")
+            self._step_label.setText(
+                f"All {total} conflicting file(s) are resolved. "
+                "Review the result, then complete the merge."
+            )
+            self._commit_btn.setEnabled(True)
+            self._prev_btn.setEnabled(False)
+            self._next_btn.setEnabled(False)
+            self._use_ours_btn.setEnabled(False)
+            self._use_theirs_btn.setEnabled(False)
+            return
+
+        progress = int((resolved / total) * 100) if total else 0
+        self._progress_bar.setValue(progress)
+        self._progress_bar.setFormat(f"{resolved} of {total} resolved")
+
+        current_index = 0
+        if self._current_path and self._current_path in self._ordered_paths:
+            current_index = self._ordered_paths.index(self._current_path) + 1
+
+        self._step_label.setText(
+            f"Step {current_index} of {total}: {self._current_path or 'Select a file'}"
+        )
+        self._commit_btn.setEnabled(False)
+        self._prev_btn.setEnabled(self._file_list.currentRow() > 0)
+        self._next_btn.setEnabled(
+            0 <= self._file_list.currentRow() < self._file_list.count() - 1
+        )
+        has_file = self._current_path is not None
+        self._use_ours_btn.setEnabled(has_file)
+        self._use_theirs_btn.setEnabled(has_file)
 
     @Slot(QListWidgetItem, QListWidgetItem)
     def _on_file_selected(self, current, previous):
         if not current:
+            self._current_path = None
+            self._update_wizard_state()
             return
+
         path = current.data(Qt.ItemDataRole.UserRole)
         self._current_path = path
 
@@ -215,24 +310,22 @@ class ConflictView(QWidget):
 
         ours = conflict.get("ours")
         theirs = conflict.get("theirs")
-
         ours_text = ours.decode("utf-8", errors="replace") if ours else ""
         theirs_text = theirs.decode("utf-8", errors="replace") if theirs else ""
 
         self._ours_editor.setPlainText(ours_text)
         self._theirs_editor.setPlainText(theirs_text)
-
-        # Default result to ours content
         self._result_editor.setPlainText(ours_text)
         self._strategy_combo.setCurrentIndex(0)
         self._resolve_btn.setEnabled(True)
         self._external_merge_btn.setEnabled(True)
+        self._update_wizard_state()
 
     @Slot(int)
     def _on_strategy_changed(self, index: int):
-        if index == 1:  # Accept Ours
+        if index == 1:
             self._result_editor.setPlainText(self._ours_editor.toPlainText())
-        elif index == 2:  # Accept Theirs
+        elif index == 2:
             self._result_editor.setPlainText(self._theirs_editor.toPlainText())
 
     @Slot()
@@ -243,20 +336,32 @@ class ConflictView(QWidget):
         self.conflict_resolved.emit(self._current_path, content)
 
     @Slot()
+    def _resolve_with_ours(self):
+        if not self._current_path:
+            return
+        content = self._ours_editor.toPlainText().encode("utf-8")
+        self.conflict_resolved.emit(self._current_path, content)
+
+    @Slot()
+    def _resolve_with_theirs(self):
+        if not self._current_path:
+            return
+        content = self._theirs_editor.toPlainText().encode("utf-8")
+        self.conflict_resolved.emit(self._current_path, content)
+
+    @Slot()
     def _on_external_merge(self):
-        """Emit signal to open the current conflict in an external merge tool."""
         if self._current_path:
             self.external_merge_requested.emit(self._current_path)
 
-    def clear(self):
-        """Clear the view."""
-        self._conflicts = []
-        self._current_path = None
-        self._file_list.clear()
-        self._ours_editor.clear()
-        self._result_editor.clear()
-        self._theirs_editor.clear()
-        self._header_label.setText("Merge Conflicts")
-        self._commit_btn.setEnabled(False)
-        self._resolve_btn.setEnabled(False)
-        self._external_merge_btn.setEnabled(False)
+    @Slot()
+    def _go_previous_file(self):
+        row = self._file_list.currentRow()
+        if row > 0:
+            self._file_list.setCurrentRow(row - 1)
+
+    @Slot()
+    def _go_next_file(self):
+        row = self._file_list.currentRow()
+        if row < self._file_list.count() - 1:
+            self._file_list.setCurrentRow(row + 1)

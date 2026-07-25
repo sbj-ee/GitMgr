@@ -49,13 +49,17 @@ class CommitLogModel(QAbstractTableModel):
     def append_commits(self, commits: list[CommitInfo], has_more: bool = False):
         """Append more commits (for lazy loading)."""
         if not commits:
-            self._has_more = False
+            self._has_more = has_more
             return
         start = len(self._commits)
         self.beginInsertRows(QModelIndex(), start, start + len(commits) - 1)
         self._commits.extend(commits)
         self._has_more = has_more
         self.endInsertRows()
+
+    def set_has_more(self, has_more: bool):
+        """Update whether more commits can be loaded."""
+        self._has_more = has_more
 
     def rowCount(self, parent=QModelIndex()) -> int:
         if parent.isValid():

@@ -39,6 +39,18 @@ class TestWalk:
         assert len(commits) == 1
         assert commits[0].summary == "Initial commit"
 
+    def test_walk_after(self, temp_repo_with_files):
+        repo = pygit2.Repository(temp_repo_with_files)
+        walker = LogWalker(repo)
+
+        first_page = walker.walk(max_count=1)
+        assert len(first_page) == 1
+        assert first_page[0].summary == "Add hello.txt"
+
+        second_page = walker.walk_after(first_page[0].oid, max_count=10)
+        assert len(second_page) == 1
+        assert second_page[0].summary == "Initial commit"
+
     def test_walk_empty_repo(self, tmp_path):
         repo_path = str(tmp_path / "empty")
         repo = pygit2.init_repository(repo_path)

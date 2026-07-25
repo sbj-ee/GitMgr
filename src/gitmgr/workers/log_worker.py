@@ -2,6 +2,7 @@
 
 import pygit2
 
+from gitmgr.constants import COMMIT_BATCH_SIZE
 from gitmgr.core.log_walker import LogWalker
 from gitmgr.workers.base_worker import BaseWorker
 
@@ -10,20 +11,20 @@ class LogWorker(BaseWorker):
     """Loads commit history on a background thread.
 
     Emits finished with:
-        {"commits": list[CommitInfo], "has_more": bool}
+        {"commits": list[CommitInfo], "has_more": bool, "ref_map": dict}
     """
 
     def __init__(
         self,
         repo_path: str,
-        max_count: int = 500,
-        skip: int = 0,
+        max_count: int | None = None,
+        after_oid: str | None = None,
         file_filter: str | None = None,
     ):
         super().__init__()
         self._repo_path = repo_path
-        self._max_count = max_count
-        self._skip = skip
+        self._max_count = max_count or COMMIT_BATCH_SIZE
+        self._after_oid = after_oid
         self._file_filter = file_filter
 
     def _execute(self):
@@ -34,14 +35,14 @@ class LogWorker(BaseWorker):
             commits = walker.file_history(
                 self._file_filter, max_count=self._max_count,
             )
-        else:
-            commits = walker.walk(
-                max_count=self._max_count,
-                skip=self._skip,
+        elif self._after_oid:
+            commits = walker.walk_after(
+                self._after_oid, max_count=self._max_count,
             )
+        else:
+            commits = walker.walk(max_count=self._max_count)
         has_more = len(commits) >= self._max_count
 
-        # Build ref map for label display on the graph
         from gitmgr.core.repository import GitRepository
         git_repo = GitRepository(self._repo_path)
         ref_map = git_repo.build_ref_map()

@@ -290,6 +290,7 @@ class MainWindow(QMainWindow):
         self._history_view.create_tag_requested.connect(
             self._on_create_tag_at_commit
         )
+        self._history_view.load_more_requested.connect(self._load_more_history)
         self._center_stack.addWidget(self._history_view)
 
         # Conflict view (page 2)
@@ -351,6 +352,7 @@ class MainWindow(QMainWindow):
         self._center_stack.addWidget(self._pr_view)
         self._selected_pr_number: int | None = None
         self._pr_select_after_load: int | None = None
+        self._history_loading_more = False
 
         # Revision browser view (page 8)
         self._revision_browser = RevisionBrowserView()
@@ -1454,24 +1456,60 @@ class MainWindow(QMainWindow):
     # ── History ──────────────────────────────────────────────────────
 
     def _refresh_history(self):
-        """Load commit history in background."""
+        """Load the first page of commit history in background."""
         if not self._repo_path:
             return
 
         from PySide6.QtCore import QThreadPool
 
+        self._history_loading_more = False
         worker = LogWorker(self._repo_path)
         worker.signals.finished.connect(self._on_history_loaded)
-        worker.signals.error.connect(self._on_worker_error)
+        worker.signals.error.connect(self._on_history_load_error)
+        QThreadPool.globalInstance().start(worker)
+
+    def _load_more_history(self):
+        """Load the next page of commit history when the user scrolls down."""
+        if not self._repo_path or self._history_loading_more:
+            return
+
+        commits = self._history_view.model.commits()
+        if not commits or not self._history_view.model.canFetchMore():
+            return
+
+        from PySide6.QtCore import QThreadPool
+
+        self._history_loading_more = True
+        worker = LogWorker(self._repo_path, after_oid=commits[-1].oid)
+        worker.signals.finished.connect(self._on_history_more_loaded)
+        worker.signals.error.connect(self._on_history_load_error)
         QThreadPool.globalInstance().start(worker)
 
     @Slot(object)
     def _on_history_loaded(self, result: dict):
-        """Handle history load completion."""
+        """Handle the initial history page."""
+        self._history_loading_more = False
         commits = result["commits"]
         has_more = result["has_more"]
         ref_map = result.get("ref_map")
         self._history_view.set_commits(commits, has_more, ref_map=ref_map)
+
+    @Slot(object)
+    def _on_history_more_loaded(self, result: dict):
+        """Handle an appended history page."""
+        self._history_loading_more = False
+        self._history_view.append_commits(
+            result["commits"],
+            result["has_more"],
+            ref_map=result.get("ref_map"),
+        )
+
+    @Slot(str, str)
+    def _on_history_load_error(self, message: str, traceback: str):
+        """Handle history pagination errors."""
+        self._history_loading_more = False
+        self._history_view.reset_loading_state()
+        self._on_worker_error(message, traceback)
 
     @Slot(object)
     def _on_commit_selected(self, commit: CommitInfo):
@@ -3439,18 +3477,17 @@ class MainWindow(QMainWindow):
 
     def _add_recent_repo(self, path: str):
         """Add a path to the recent repositories list."""
-        recent = self._settings.value("recent_repos", []) or []
+        recent = list(self._settings_mgr.recent_repos)
         if path in recent:
             recent.remove(path)
         recent.insert(0, path)
-        recent = recent[:20]
-        self._settings.setValue("recent_repos", recent)
+        self._settings_mgr.recent_repos = recent[:20]
         self._update_recent_repos_menu()
 
     def _update_recent_repos_menu(self):
         """Rebuild the recent repositories submenu."""
         self._recent_menu.clear()
-        recent = self._settings.value("recent_repos", []) or []
+        recent = self._settings_mgr.recent_repos
         if not recent:
             action = QAction("(No recent repositories)", self)
             action.setEnabled(False)

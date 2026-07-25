@@ -53,12 +53,15 @@ class HistoryView(QWidget):
     filter_cleared = Signal()  # file filter cleared
     create_branch_requested = Signal(str)  # commit OID
     create_tag_requested = Signal(str)  # commit OID
+    load_more_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._file_filter: str | None = None
         self._all_commits: list[CommitInfo] = []
+        self._ref_map: dict[str, list[RefLabel]] | None = None
         self._web_repo_info: WebRepoInfo | None = None
+        self._loading_more = False
         self._setup_ui()
 
     def _setup_ui(self):
@@ -133,6 +136,25 @@ class HistoryView(QWidget):
         self._table.customContextMenuRequested.connect(self._on_context_menu)
         layout.addWidget(self._table)
 
+        self._loading_label = QLabel("")
+        self._loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._loading_label.setStyleSheet("color: #6a737d; font-size: 11px;")
+        self._loading_label.hide()
+        layout.addWidget(self._loading_label)
+
+        self._table.verticalScrollBar().valueChanged.connect(self._maybe_load_more)
+
+    def _maybe_load_more(self, value: int):
+        """Request the next history page when scrolled near the bottom."""
+        if self._loading_more or not self._model.canFetchMore():
+            return
+        bar = self._table.verticalScrollBar()
+        if bar.maximum() <= 0 or value >= bar.maximum() - 8:
+            self._loading_more = True
+            self._loading_label.setText("Loading more commits...")
+            self._loading_label.show()
+            self.load_more_requested.emit()
+
     def set_web_repo_info(self, info: WebRepoInfo | None):
         """Set web repo info for 'Open on GitHub' context menu items."""
         self._web_repo_info = info
@@ -147,14 +169,56 @@ class HistoryView(QWidget):
         has_more: bool = False,
         ref_map: dict[str, list[RefLabel]] | None = None,
     ):
-        """Set the commit list."""
-        self._all_commits = commits
+        """Set the initial commit list."""
+        self._all_commits = list(commits)
+        self._loading_more = False
+        self._loading_label.hide()
+        if ref_map is not None:
+            self._ref_map = ref_map
         self._model.set_commits(commits, has_more)
-        self._header_label.setText(f"Commit History ({len(commits)} commits)")
+        self._update_header_count()
+        self._rebuild_graph()
 
-        # Build and set graph nodes for the delegate
-        graph_nodes = GraphBuilder().build_graph(commits, ref_map=ref_map)
+    def append_commits(
+        self,
+        commits: list[CommitInfo],
+        has_more: bool = False,
+        ref_map: dict[str, list[RefLabel]] | None = None,
+    ):
+        """Append another page of commits."""
+        if not commits:
+            self._model.set_has_more(has_more)
+            self._loading_more = False
+            self._loading_label.hide()
+            return
+        self._all_commits.extend(commits)
+        if ref_map is not None:
+            self._ref_map = ref_map
+        self._model.append_commits(commits, has_more)
+        self._loading_more = False
+        self._loading_label.hide()
+        self._update_header_count()
+        self._rebuild_graph()
+
+    def _update_header_count(self):
+        count = len(self._all_commits)
+        if self._file_filter:
+            base = f"History — {self._file_filter}"
+        else:
+            base = "Commit History"
+        suffix = f" ({count}+ commits)" if self._model.canFetchMore() else f" ({count} commits)"
+        self._header_label.setText(base + suffix)
+
+    def _rebuild_graph(self):
+        graph_nodes = GraphBuilder().build_graph(
+            self._model.commits(), ref_map=self._ref_map
+        )
         self._graph_delegate.set_graph_nodes(graph_nodes)
+
+    def reset_loading_state(self):
+        """Clear the loading-more indicator after an error."""
+        self._loading_more = False
+        self._loading_label.hide()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -191,7 +255,7 @@ class HistoryView(QWidget):
         """Filter display to show only commits affecting this file, or clear."""
         self._file_filter = path
         if path:
-            self._header_label.setText(f"History \u2014 {path}")
+            self._update_header_count()
             self._header_label.setStyleSheet(
                 "font-weight: bold; padding: 4px; "
                 "background-color: #fff3cd; color: #856404;"
@@ -204,7 +268,7 @@ class HistoryView(QWidget):
                 self.layout().insertWidget(1, self._clear_filter_btn)
             self._clear_filter_btn.show()
         else:
-            self._header_label.setText("Commit History")
+            self._update_header_count()
             self._header_label.setStyleSheet("font-weight: bold; padding: 4px;")
             if hasattr(self, "_clear_filter_btn"):
                 self._clear_filter_btn.hide()

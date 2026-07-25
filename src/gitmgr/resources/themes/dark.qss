@@ -148,6 +148,15 @@ QTableView::item:selected, QTableWidget::item:selected {
     color: white;
 }
 
+QTableView#historyTable {
+    alternate-background-color: #2d3139;
+}
+
+QTableView#historyTable::item:selected {
+    background-color: #094771;
+    color: white;
+}
+
 QHeaderView::section {
     background-color: #252526;
     border: 1px solid #3c3c3c;

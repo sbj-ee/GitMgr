@@ -106,6 +106,7 @@ class HistoryView(QWidget):
 
         self._model = CommitLogModel(self)
         self._table = QTableView()
+        self._table.setObjectName("historyTable")
         self._table.setModel(self._model)
         self._table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows

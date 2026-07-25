@@ -370,9 +370,15 @@ class MainWindow(QMainWindow):
         self._diff_viewer.external_diff_requested.connect(self._on_external_diff)
         self._diff_viewer.whitespace_toggled.connect(self._on_diff_whitespace_toggled)
         self._diff_viewer.context_lines_changed.connect(self._on_diff_context_changed)
+        self._diff_viewer.word_wrap_toggled.connect(self._on_diff_word_wrap_toggled)
+        self._diff_viewer.split_mode_changed.connect(self._on_diff_split_mode_changed)
         # Restore persisted diff options
         self._diff_viewer.set_whitespace_ignore(self._diff_ignore_ws)
         self._diff_viewer.set_context_lines(self._diff_context_lines)
+        self._diff_viewer.set_word_wrap(self._settings_mgr.diff_word_wrap)
+        self._diff_viewer.set_split_mode(
+            self._settings_mgr.diff_mode == "side_by_side"
+        )
         self._right_stack.addWidget(self._diff_viewer)  # page 0
 
         self._commit_detail = CommitDetailView()
@@ -2777,6 +2783,12 @@ class MainWindow(QMainWindow):
 
         self._configure_auto_fetch_timer()
 
+        # Diff viewer options
+        self._diff_viewer.set_split_mode(
+            settings.diff_mode == "side_by_side"
+        )
+        self._diff_viewer.set_word_wrap(settings.diff_word_wrap)
+
         # Auto-stash toggle sync
         self._auto_stash_action.setChecked(settings.auto_stash_enabled)
 
@@ -4064,6 +4076,18 @@ class MainWindow(QMainWindow):
         self._diff_context_lines = lines
         self._settings_mgr.diff_context_lines = lines
         self._refresh_current_diff()
+
+    @Slot(bool)
+    def _on_diff_word_wrap_toggled(self, wrap: bool):
+        """Handle word wrap toggle in diff viewer."""
+        self._settings_mgr.diff_word_wrap = wrap
+
+    @Slot(bool)
+    def _on_diff_split_mode_changed(self, split: bool):
+        """Handle unified/split mode toggle in diff viewer."""
+        self._settings_mgr.diff_mode = (
+            "side_by_side" if split else "unified"
+        )
 
     def _refresh_current_diff(self):
         """Re-run the current diff with updated options."""

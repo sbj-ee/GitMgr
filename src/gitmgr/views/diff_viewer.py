@@ -141,6 +141,25 @@ def _mono_font() -> QFont:
     return mono_font()
 
 
+def _content_label_flags() -> Qt.TextInteractionFlag:
+    """Interaction flags for diff line labels that support copy selection."""
+    return (
+        Qt.TextInteractionFlag.TextSelectableByMouse
+        | Qt.TextInteractionFlag.TextSelectableByKeyboard
+    )
+
+
+def _configure_content_label(label: QLabel, word_wrap: bool) -> None:
+    """Apply word wrap and text selection to a diff content label."""
+    label.setWordWrap(word_wrap)
+    label.setTextInteractionFlags(_content_label_flags())
+    if word_wrap:
+        label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum,
+        )
+
+
 # ── Unified Hunk Widget ─────────────────────────────────────────────
 
 def _parse_hunk_line_numbers(header: str) -> tuple[int, int]:
@@ -168,11 +187,12 @@ class HunkWidget(QWidget):
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
                  parent=None, read_only: bool = False,
-                 file_path: str = ""):
+                 file_path: str = "", word_wrap: bool = False):
         super().__init__(parent)
         self._hunk_index = hunk_index
         self._is_staged = is_staged
         self._file_path = file_path
+        self._word_wrap = word_wrap
         self._line_checkboxes: list[tuple[int, QCheckBox]] = []
         self._old_start, self._new_start = _parse_hunk_line_numbers(hunk.header)
 
@@ -366,6 +386,7 @@ class HunkWidget(QWidget):
             fg = colors["diff_add_fg"].name()
         label.setStyleSheet(f"background-color: {bg}; color: {fg}; padding: 0 4px;")
 
+        _configure_content_label(label, self._word_wrap)
         row_layout.addWidget(label, stretch=1)
         self._line_checkboxes.append((line_idx, cb))
         return row
@@ -409,6 +430,7 @@ class HunkWidget(QWidget):
             fg = colors["diff_del_fg"].name()
             label.setStyleSheet(f"background-color: {bg}; color: {fg}; padding: 0 4px;")
 
+        _configure_content_label(label, self._word_wrap)
         row_layout.addWidget(label, stretch=1)
 
         self._line_checkboxes.append((line_idx, cb))
@@ -445,6 +467,7 @@ class HunkWidget(QWidget):
             label.setFont(font)
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setStyleSheet(f"color: {ctx_fg}; padding: 0 4px;")
+        _configure_content_label(label, self._word_wrap)
         row_layout.addWidget(label, stretch=1)
         return row
 
@@ -489,9 +512,10 @@ class SplitHunkWidget(QWidget):
     discard_clicked = Signal(int)
 
     def __init__(self, hunk: DiffHunkInfo, hunk_index: int, is_staged: bool,
-                 parent=None, read_only: bool = False):
+                 parent=None, read_only: bool = False, word_wrap: bool = False):
         super().__init__(parent)
         self._hunk_index = hunk_index
+        self._word_wrap = word_wrap
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -623,6 +647,8 @@ class SplitHunkWidget(QWidget):
             "blank": f"background-color: {colors['diff_blank_bg'].name()}; padding: 0 4px;",
         }
         label.setStyleSheet(styles.get(kind, "padding: 0 4px;"))
+        if kind != "blank":
+            _configure_content_label(label, self._word_wrap)
         return label
 
 
@@ -651,6 +677,7 @@ class DiffViewer(QWidget):
     whitespace_toggled = Signal(bool)
     context_lines_changed = Signal(int)
     word_wrap_toggled = Signal(bool)
+    split_mode_changed = Signal(bool)
     open_file_requested = Signal(str)
 
     def __init__(self, parent=None):
@@ -692,6 +719,13 @@ class DiffViewer(QWidget):
             else Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
         # Re-display current diff to apply word wrap to all labels
+        if self._current_diff:
+            self.display_diff(self._current_diff, self._is_staged_view)
+
+    def set_split_mode(self, split: bool):
+        """Set unified or side-by-side diff mode without emitting signals."""
+        self._split_mode = split
+        self._mode_btn.setText("Unified" if self._split_mode else "Split")
         if self._current_diff:
             self.display_diff(self._current_diff, self._is_staged_view)
 
@@ -865,10 +899,8 @@ class DiffViewer(QWidget):
 
     def _toggle_split_mode(self):
         """Toggle between unified and split diff view."""
-        self._split_mode = not self._split_mode
-        self._mode_btn.setText("Unified" if self._split_mode else "Split")
-        if self._current_diff:
-            self.display_diff(self._current_diff, self._is_staged_view)
+        self.set_split_mode(not self._split_mode)
+        self.split_mode_changed.emit(self._split_mode)
 
     def display_diff(self, diff: DiffFileInfo, is_staged: bool = False):
         """Display a file diff with per-hunk controls."""
@@ -903,7 +935,8 @@ class DiffViewer(QWidget):
         for i, hunk in enumerate(diff.hunks):
             if self._split_mode:
                 widget = SplitHunkWidget(hunk, i, is_staged,
-                                         read_only=self._read_only)
+                                         read_only=self._read_only,
+                                         word_wrap=self._word_wrap)
                 if not self._read_only:
                     widget.action_clicked.connect(
                         self.unstage_hunk_requested.emit if is_staged
@@ -916,7 +949,8 @@ class DiffViewer(QWidget):
             else:
                 widget = HunkWidget(hunk, i, is_staged,
                                     read_only=self._read_only,
-                                    file_path=path)
+                                    file_path=path,
+                                    word_wrap=self._word_wrap)
                 if not self._read_only:
                     if is_staged:
                         widget.action_clicked.connect(
@@ -1085,13 +1119,34 @@ class DiffViewer(QWidget):
         menu.exec(self.mapToGlobal(pos))
 
     def _copy_selection(self):
-        """Copy selected text from the focused hunk widget."""
-        from PySide6.QtWidgets import QApplication
+        """Copy selected text from the focused diff line label."""
+        from PySide6.QtWidgets import QApplication, QLabel
+
         focused = QApplication.focusWidget()
-        if hasattr(focused, "textCursor"):
-            cursor = focused.textCursor()
-            if cursor.hasSelection():
-                QApplication.clipboard().setText(cursor.selectedText())
+        if focused is not None:
+            if hasattr(focused, "textCursor"):
+                cursor = focused.textCursor()
+                if cursor.hasSelection():
+                    QApplication.clipboard().setText(cursor.selectedText())
+                    return
+            if isinstance(focused, QLabel):
+                text = self._label_selected_text(focused)
+                if text:
+                    QApplication.clipboard().setText(text)
+                    return
+
+        for label in self._hunk_container.findChildren(QLabel):
+            text = self._label_selected_text(label)
+            if text:
+                QApplication.clipboard().setText(text)
+                return
+
+    @staticmethod
+    def _label_selected_text(label: QLabel) -> str:
+        """Return selected plain text from a label, if any."""
+        if hasattr(label, "hasSelectedText") and label.hasSelectedText():
+            return label.selectedText()
+        return ""
 
     def _copy_hunk(self, hunk_idx: int):
         """Copy the full text content of a hunk to clipboard."""

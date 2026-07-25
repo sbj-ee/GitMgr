@@ -5,7 +5,7 @@ from typing import Optional
 
 import pygit2
 from loguru import logger
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -242,6 +242,26 @@ class MainWindow(QMainWindow):
         banner_layout.addWidget(create_branch_btn)
         self._detached_banner.hide()
         center_layout.addWidget(self._detached_banner)
+
+        # Merge conflict banner
+        self._conflict_banner = QFrame()
+        self._conflict_banner.setObjectName("conflictBanner")
+        conflict_banner_layout = QHBoxLayout(self._conflict_banner)
+        conflict_banner_layout.setContentsMargins(8, 4, 8, 4)
+        conflict_warn = QLabel("\u26a0")
+        conflict_warn.setObjectName("conflictBannerIcon")
+        conflict_banner_layout.addWidget(conflict_warn)
+        self._conflict_banner_label = QLabel("Merge conflicts need resolution.")
+        self._conflict_banner_label.setObjectName("conflictBannerLabel")
+        conflict_banner_layout.addWidget(self._conflict_banner_label, stretch=1)
+        self._conflict_banner_btn = QPushButton("Open Conflict Wizard")
+        self._conflict_banner_btn.setFixedHeight(24)
+        self._conflict_banner_btn.clicked.connect(
+            lambda: self._open_conflict_wizard(True)
+        )
+        conflict_banner_layout.addWidget(self._conflict_banner_btn)
+        self._conflict_banner.hide()
+        center_layout.addWidget(self._conflict_banner)
 
         self._center_stack = QStackedWidget()
 
@@ -599,6 +619,13 @@ class MainWindow(QMainWindow):
         )
         repo_menu.addAction(self._compare_branches_action)
 
+        self._resolve_conflicts_action = QAction("Resolve &Conflicts...", self)
+        self._resolve_conflicts_action.setEnabled(False)
+        self._resolve_conflicts_action.triggered.connect(
+            lambda: self._open_conflict_wizard(True)
+        )
+        repo_menu.addAction(self._resolve_conflicts_action)
+
         self._pull_requests_action = QAction("&Pull Requests...", self)
         self._pull_requests_action.setEnabled(False)
         self._pull_requests_action.triggered.connect(self._on_show_pull_requests)
@@ -711,6 +738,11 @@ class MainWindow(QMainWindow):
         history_action.setShortcut(QKeySequence("Ctrl+2"))
         history_action.triggered.connect(lambda: self._navigate_to_page(1))
         view_menu.addAction(history_action)
+
+        conflict_action = QAction("Conflict &Wizard", self)
+        conflict_action.setShortcut(QKeySequence("Ctrl+4"))
+        conflict_action.triggered.connect(lambda: self._open_conflict_wizard(True))
+        view_menu.addAction(conflict_action)
 
         reflog_action = QAction("&Reflog", self)
         reflog_action.setShortcut(QKeySequence("Ctrl+3"))
@@ -842,6 +874,7 @@ class MainWindow(QMainWindow):
             "border-radius: 3px; font-weight: bold; font-size: 11px;"
         )
         self._repo_state_label.hide()
+        self._repo_state_label.installEventFilter(self)
         status.addWidget(self._repo_state_label)
 
         self._progress_widget = StatusBarProgress()
@@ -892,6 +925,11 @@ class MainWindow(QMainWindow):
                 "Show History", "Switch to commit history view",
                 lambda: self._navigate_to_page(1),
                 "Ctrl+2", category="View",
+            ),
+            PaletteCommand(
+                "Open Conflict Wizard", "Resolve merge conflicts step by step",
+                lambda: self._open_conflict_wizard(True),
+                "Ctrl+4", category="Repository",
             ),
             PaletteCommand(
                 "Commit", "Create a commit from staged changes",
@@ -1198,6 +1236,7 @@ class MainWindow(QMainWindow):
         self._refresh_history()
         self._refresh_sidebar()
         self._update_sync_indicators()
+        self._update_conflict_banner()
         self._configure_auto_fetch_timer()
 
         # Set commit panel context
@@ -1240,6 +1279,7 @@ class MainWindow(QMainWindow):
         self._refresh_history()
         self._refresh_sidebar()
         self._update_sync_indicators()
+        self._update_conflict_banner()
         self._center_stack.setCurrentIndex(state["center_page_index"])
         self._right_stack.setCurrentIndex(state["right_page_index"])
         self._commit_panel.set_message_draft(state["commit_draft"])
@@ -1412,6 +1452,65 @@ class MainWindow(QMainWindow):
 
         # Update repo state badge (merge/rebase may have completed)
         self._update_repo_state_badge()
+        self._update_conflict_banner()
+
+    def _open_conflict_wizard(self, navigate: bool = True) -> bool:
+        """Load unresolved conflicts into the wizard and optionally show it."""
+        if not self._repo_path:
+            return False
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            conflict_data = engine.get_conflicts()
+            if not conflict_data:
+                if navigate:
+                    QMessageBox.information(
+                        self,
+                        "No Conflicts",
+                        "There are no unresolved merge conflicts.",
+                    )
+                return False
+            self._conflict_view.set_conflicts(conflict_data)
+            if navigate:
+                self._navigate_to_page(2)
+            return True
+        except Exception as exc:
+            logger.error("Failed to open conflict wizard: {}", exc)
+            if navigate:
+                QMessageBox.warning(
+                    self,
+                    "Conflict Wizard",
+                    f"Could not load conflicts:\n{exc}",
+                )
+            return False
+
+    def _update_conflict_banner(self):
+        """Show a banner when the repo has unresolved merge conflicts."""
+        if not hasattr(self, "_conflict_banner") or not self._repo_path:
+            if hasattr(self, "_conflict_banner"):
+                self._conflict_banner.hide()
+            if hasattr(self, "_resolve_conflicts_action"):
+                self._resolve_conflicts_action.setEnabled(False)
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            engine = MergeEngine(repo)
+            conflicts = engine.get_conflicts()
+            count = len(conflicts)
+            if count > 0:
+                noun = "conflict" if count == 1 else "conflicts"
+                self._conflict_banner_label.setText(
+                    f"{count} merge {noun} need resolution."
+                )
+                self._conflict_banner.show()
+                self._resolve_conflicts_action.setEnabled(True)
+            else:
+                self._conflict_banner.hide()
+                self._resolve_conflicts_action.setEnabled(False)
+        except Exception as exc:
+            logger.debug("Conflict banner update skipped: {}", exc)
+            self._conflict_banner.hide()
+            self._resolve_conflicts_action.setEnabled(False)
 
     # ── File selection and diff ──────────────────────────────────────
 
@@ -1993,10 +2092,7 @@ class MainWindow(QMainWindow):
 
             merge_type = result["result"]
             if merge_type == "conflicts":
-                # Get full conflict data and show conflict view
-                conflict_data = engine.get_conflicts()
-                self._conflict_view.set_conflicts(conflict_data)
-                self._navigate_to_page(2)  # Show conflict view
+                self._open_conflict_wizard(True)
             else:
                 self.statusBar().showMessage(
                     f"Merged '{name}' ({merge_type})", 5000
@@ -2019,6 +2115,7 @@ class MainWindow(QMainWindow):
             engine = MergeEngine(repo)
             engine.resolve_conflict(path, content)
             self._conflict_view.mark_resolved(path)
+            self._update_conflict_banner()
             self.statusBar().showMessage(f"Resolved: {path}", 3000)
         except Exception as exc:
             logger.error("Resolve conflict failed: {}", exc)
@@ -2036,6 +2133,7 @@ class MainWindow(QMainWindow):
             engine.resolve_all_ours(paths)
             for path in paths:
                 self._conflict_view.mark_resolved(path)
+            self._update_conflict_banner()
             self.statusBar().showMessage(
                 f"Resolved {len(paths)} conflict(s) using ours", 3000
             )
@@ -2055,6 +2153,7 @@ class MainWindow(QMainWindow):
             engine.resolve_all_theirs(paths)
             for path in paths:
                 self._conflict_view.mark_resolved(path)
+            self._update_conflict_banner()
             self.statusBar().showMessage(
                 f"Resolved {len(paths)} conflict(s) using theirs", 3000
             )
@@ -2072,6 +2171,7 @@ class MainWindow(QMainWindow):
             engine = MergeEngine(repo)
             engine.abort()
             self._conflict_view.clear()
+            self._update_conflict_banner()
             self._navigate_to_page(0)  # Back to working copy
             self._refresh_status()
             self.statusBar().showMessage("Merge aborted", 3000)
@@ -2113,6 +2213,7 @@ class MainWindow(QMainWindow):
             repo.state_cleanup()
 
             self._conflict_view.clear()
+            self._update_conflict_banner()
             self._navigate_to_page(0)  # Back to working copy
             self._refresh_status()
             self._refresh_history()
@@ -4018,14 +4119,7 @@ class MainWindow(QMainWindow):
         elif result.get("phase") == "pull":
             merge_result = result.get("result", {}).get("merge", "unknown")
             if merge_result == "conflicts":
-                try:
-                    repo = pygit2.Repository(self._repo_path)
-                    engine = MergeEngine(repo)
-                    conflict_data = engine.get_conflicts()
-                    self._conflict_view.set_conflicts(conflict_data)
-                    self._navigate_to_page(2)
-                except Exception as exc:
-                    logger.error("Failed to load sync conflicts: {}", exc)
+                self._open_conflict_wizard(True)
                 self.statusBar().showMessage(
                     "Sync stopped: resolve pull conflicts to continue", 5000
                 )
@@ -4739,7 +4833,27 @@ class MainWindow(QMainWindow):
             f"background-color: {color}; color: white; padding: 2px 8px; "
             "border-radius: 3px; font-weight: bold; font-size: 11px;"
         )
+        if state == RepositoryState.MERGE:
+            self._repo_state_label.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._repo_state_label.setToolTip("Click to open the conflict wizard")
+        else:
+            self._repo_state_label.setCursor(Qt.CursorShape.ArrowCursor)
+            self._repo_state_label.setToolTip("")
         self._repo_state_label.show()
+
+    def eventFilter(self, obj, event):
+        """Handle clicks on the repository state badge."""
+        if (
+            obj is self._repo_state_label
+            and event.type() == QEvent.Type.MouseButtonRelease
+            and self._repo
+        ):
+            from gitmgr.core.datatypes import RepositoryState
+
+            if self._repo.state == RepositoryState.MERGE:
+                self._open_conflict_wizard(True)
+                return True
+        return super().eventFilter(obj, event)
 
     # ── TP16: Detached HEAD Banner ───────────────────────────────────
 

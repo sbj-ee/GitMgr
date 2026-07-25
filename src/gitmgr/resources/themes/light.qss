@@ -270,6 +270,103 @@ QTabBar::tab:selected {
     color: #ffffff;
 }
 
+/* Working copy staged/unstaged panels */
+#unstagedPanel {
+    border-left: 3px solid #d29922;
+    background-color: #fffbeb;
+}
+
+#unstagedSectionHeader {
+    font-weight: bold;
+    color: #9a6700;
+}
+
+#stagedPanel {
+    border-left: 3px solid #22863a;
+    background-color: #f0fff4;
+}
+
+#stagedSectionHeader {
+    font-weight: bold;
+    color: #22863a;
+}
+
+/* Merge conflict banner and wizard */
+#conflictBanner {
+    background-color: #fff3cd;
+    border: 1px solid #d29922;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+
+#conflictBannerLabel {
+    color: #9a6700;
+}
+
+#conflictBannerIcon {
+    color: #d29922;
+    font-size: 16px;
+}
+
+#conflictWizardHeader {
+    font-weight: bold;
+    font-size: 13px;
+}
+
+#conflictStepLabel {
+    color: #57606a;
+}
+
+#conflictFileHeader {
+    font-weight: bold;
+    color: #d29922;
+}
+
+#conflictBaseHeader {
+    font-weight: bold;
+    color: #57606a;
+}
+
+#conflictOursHeader {
+    font-weight: bold;
+    color: #0366d6;
+}
+
+#conflictResultHeader {
+    font-weight: bold;
+    color: #22863a;
+}
+
+#conflictTheirsHeader {
+    font-weight: bold;
+    color: #6f42c1;
+}
+
+#conflictAbortBtn {
+    background-color: #ffebe9;
+    color: #d73a49;
+    border: 1px solid #d73a49;
+    border-radius: 3px;
+    padding: 4px 10px;
+}
+
+#conflictAbortBtn:hover {
+    background-color: #ffdce0;
+}
+
+#conflictCompleteBtn:enabled {
+    background-color: #22863a;
+    color: white;
+    border: 1px solid #22863a;
+    border-radius: 3px;
+    padding: 4px 10px;
+    font-weight: bold;
+}
+
+#conflictCompleteBtn:enabled:hover {
+    background-color: #196c2e;
+}
+
 /* Scroll Bars */
 QScrollBar:vertical {
     background-color: #f6f8fa;

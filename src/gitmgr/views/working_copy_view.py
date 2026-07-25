@@ -221,12 +221,13 @@ class WorkingCopyView(QWidget):
 
         # ── Unstaged section ──
         unstaged_widget = QWidget()
+        unstaged_widget.setObjectName("unstagedPanel")
         unstaged_layout = QVBoxLayout(unstaged_widget)
-        unstaged_layout.setContentsMargins(0, 0, 0, 0)
+        unstaged_layout.setContentsMargins(4, 0, 0, 0)
 
         unstaged_header = QHBoxLayout()
         self._unstaged_label = QLabel("Unstaged Changes (0)")
-        self._unstaged_label.setStyleSheet("font-weight: bold;")
+        self._unstaged_label.setObjectName("unstagedSectionHeader")
         unstaged_header.addWidget(self._unstaged_label)
         unstaged_header.addStretch()
 
@@ -306,12 +307,13 @@ class WorkingCopyView(QWidget):
 
         # ── Staged section ──
         staged_widget = QWidget()
+        staged_widget.setObjectName("stagedPanel")
         staged_layout = QVBoxLayout(staged_widget)
-        staged_layout.setContentsMargins(0, 0, 0, 0)
+        staged_layout.setContentsMargins(4, 0, 0, 0)
 
         staged_header = QHBoxLayout()
         self._staged_label = QLabel("Staged Changes (0)")
-        self._staged_label.setStyleSheet("font-weight: bold;")
+        self._staged_label.setObjectName("stagedSectionHeader")
         staged_header.addWidget(self._staged_label)
         staged_header.addStretch()
 

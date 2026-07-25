@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetrics, QPainter
+from PySide6.QtGui import QFontMetrics, QPainter
 from PySide6.QtWidgets import QStyledItemDelegate, QStyleOptionViewItem
+
+from gitmgr.utils.theme import get_theme_colors
 
 # Custom data roles for ahead/behind counts
 AHEAD_ROLE = Qt.ItemDataRole.UserRole + 10
 BEHIND_ROLE = Qt.ItemDataRole.UserRole + 11
+
+_BADGE_GAP = 6
+_BADGE_MARGIN = 8
+
 
 class SidebarBranchDelegate(QStyledItemDelegate):
     """Delegate that right-aligns ahead/behind badges on branch items."""
@@ -22,32 +28,33 @@ class SidebarBranchDelegate(QStyledItemDelegate):
         if not ahead and not behind:
             return
 
-        parts = []
+        colors = get_theme_colors()
+        segments: list[tuple[str, object]] = []
         if ahead:
-            parts.append(f"\u2191{ahead}")
+            segments.append((f"\u2191{ahead}", colors["success_fg"]))
         if behind:
-            parts.append(f"\u2193{behind}")
-        badge_text = " ".join(parts)
+            segments.append((f"\u2193{behind}", colors["danger_fg"]))
 
         painter.save()
         fm = QFontMetrics(option.font)
         painter.setFont(option.font)
 
-        badge_width = fm.horizontalAdvance(badge_text)
-        rect = option.rect
-        badge_rect = QRectF(
-            rect.right() - badge_width - 8,
-            rect.top(),
-            badge_width,
-            rect.height(),
-        )
+        x = option.rect.right() - _BADGE_MARGIN
+        for text, color in reversed(segments):
+            badge_width = fm.horizontalAdvance(text)
+            x -= badge_width
+            badge_rect = QRectF(
+                x,
+                option.rect.top(),
+                badge_width,
+                option.rect.height(),
+            )
+            painter.setPen(color)
+            painter.drawText(
+                badge_rect,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                text,
+            )
+            x -= _BADGE_GAP
 
-        # Use theme-aware color for badge text
-        badge_color = option.palette.placeholderText().color()
-        painter.setPen(badge_color)
-        painter.drawText(
-            badge_rect,
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
-            badge_text,
-        )
         painter.restore()

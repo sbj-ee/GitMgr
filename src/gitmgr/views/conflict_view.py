@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.utils.constants import apply_compact_layout, mono_font as make_mono_font
+from gitmgr.utils.theme import get_theme_colors
 
 
 class ConflictView(QWidget):
@@ -38,6 +39,7 @@ class ConflictView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("conflictWizard")
         self._conflicts: list[dict] = []
         self._ordered_paths: list[str] = []
         self._current_path: str | None = None
@@ -48,15 +50,17 @@ class ConflictView(QWidget):
         apply_compact_layout(layout)
 
         self._header_label = QLabel("Merge Conflict Resolution")
-        self._header_label.setStyleSheet("font-weight: bold;")
+        self._header_label.setObjectName("conflictWizardHeader")
         layout.addWidget(self._header_label)
 
         self._progress_bar = QProgressBar()
+        self._progress_bar.setObjectName("conflictProgressBar")
         self._progress_bar.setRange(0, 100)
         self._progress_bar.setTextVisible(True)
         layout.addWidget(self._progress_bar)
 
         self._step_label = QLabel("Select a conflicting file to begin.")
+        self._step_label.setObjectName("conflictStepLabel")
         self._step_label.setWordWrap(True)
         layout.addWidget(self._step_label)
 
@@ -100,10 +104,12 @@ class ConflictView(QWidget):
         batch_row.addStretch()
 
         self._abort_btn = QPushButton("Abort Merge")
+        self._abort_btn.setObjectName("conflictAbortBtn")
         self._abort_btn.clicked.connect(self.merge_aborted)
         batch_row.addWidget(self._abort_btn)
 
         self._commit_btn = QPushButton("Complete Merge")
+        self._commit_btn.setObjectName("conflictCompleteBtn")
         self._commit_btn.setEnabled(False)
         self._commit_btn.clicked.connect(self.merge_completed)
         batch_row.addWidget(self._commit_btn)
@@ -113,10 +119,14 @@ class ConflictView(QWidget):
         splitter.setHandleWidth(3)
 
         file_widget = QWidget()
+        file_widget.setObjectName("conflictFilePanel")
         file_layout = QVBoxLayout(file_widget)
         file_layout.setContentsMargins(0, 0, 0, 0)
-        file_layout.addWidget(QLabel("Conflicting Files"))
+        file_header = QLabel("Conflicting Files")
+        file_header.setObjectName("conflictFileHeader")
+        file_layout.addWidget(file_header)
         self._file_list = QListWidget()
+        self._file_list.setObjectName("conflictFileList")
         self._file_list.currentItemChanged.connect(self._on_file_selected)
         file_layout.addWidget(self._file_list)
         splitter.addWidget(file_widget)
@@ -138,10 +148,24 @@ class ConflictView(QWidget):
         pane_splitter.setHandleWidth(3)
         mono = make_mono_font()
 
+        base_widget = QWidget()
+        base_layout = QVBoxLayout(base_widget)
+        base_layout.setContentsMargins(0, 0, 0, 0)
+        self._base_header = QLabel("Base (common ancestor)")
+        self._base_header.setObjectName("conflictBaseHeader")
+        base_layout.addWidget(self._base_header)
+        self._base_editor = QPlainTextEdit()
+        self._base_editor.setReadOnly(True)
+        self._base_editor.setFont(mono)
+        base_layout.addWidget(self._base_editor)
+        pane_splitter.addWidget(base_widget)
+
         ours_widget = QWidget()
         ours_layout = QVBoxLayout(ours_widget)
         ours_layout.setContentsMargins(0, 0, 0, 0)
-        ours_layout.addWidget(QLabel("Ours (current branch)"))
+        self._ours_header = QLabel("Ours (current branch)")
+        self._ours_header.setObjectName("conflictOursHeader")
+        ours_layout.addWidget(self._ours_header)
         self._ours_editor = QPlainTextEdit()
         self._ours_editor.setReadOnly(True)
         self._ours_editor.setFont(mono)
@@ -151,7 +175,9 @@ class ConflictView(QWidget):
         result_widget = QWidget()
         result_layout = QVBoxLayout(result_widget)
         result_layout.setContentsMargins(0, 0, 0, 0)
-        result_layout.addWidget(QLabel("Result"))
+        self._result_header = QLabel("Result")
+        self._result_header.setObjectName("conflictResultHeader")
+        result_layout.addWidget(self._result_header)
         self._result_editor = QPlainTextEdit()
         self._result_editor.setFont(mono)
         result_layout.addWidget(self._result_editor)
@@ -160,14 +186,16 @@ class ConflictView(QWidget):
         theirs_widget = QWidget()
         theirs_layout = QVBoxLayout(theirs_widget)
         theirs_layout.setContentsMargins(0, 0, 0, 0)
-        theirs_layout.addWidget(QLabel("Theirs (incoming branch)"))
+        self._theirs_header = QLabel("Theirs (incoming branch)")
+        self._theirs_header.setObjectName("conflictTheirsHeader")
+        theirs_layout.addWidget(self._theirs_header)
         self._theirs_editor = QPlainTextEdit()
         self._theirs_editor.setReadOnly(True)
         self._theirs_editor.setFont(mono)
         theirs_layout.addWidget(self._theirs_editor)
         pane_splitter.addWidget(theirs_widget)
 
-        pane_splitter.setSizes([280, 360, 280])
+        pane_splitter.setSizes([220, 240, 280, 240])
         editor_layout.addWidget(pane_splitter)
         splitter.addWidget(editor_widget)
         splitter.setSizes([220, 700])
@@ -195,11 +223,13 @@ class ConflictView(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, conflict["path"])
             self._file_list.addItem(item)
 
+        self._base_editor.clear()
         self._ours_editor.clear()
         self._result_editor.clear()
         self._theirs_editor.clear()
         self._resolve_btn.setEnabled(False)
         self._external_merge_btn.setEnabled(False)
+        self._style_file_items()
 
         if self._file_list.count() > 0:
             self._file_list.setCurrentRow(0)
@@ -217,6 +247,7 @@ class ConflictView(QWidget):
 
         if self._current_path == path:
             self._current_path = None
+            self._base_editor.clear()
             self._ours_editor.clear()
             self._result_editor.clear()
             self._theirs_editor.clear()
@@ -228,6 +259,7 @@ class ConflictView(QWidget):
             if next_row < 0:
                 next_row = 0
             self._file_list.setCurrentRow(next_row)
+        self._style_file_items()
         self._update_wizard_state()
 
     def clear(self):
@@ -236,6 +268,7 @@ class ConflictView(QWidget):
         self._ordered_paths = []
         self._current_path = None
         self._file_list.clear()
+        self._base_editor.clear()
         self._ours_editor.clear()
         self._result_editor.clear()
         self._theirs_editor.clear()
@@ -243,10 +276,30 @@ class ConflictView(QWidget):
         self._external_merge_btn.setEnabled(False)
         self._update_wizard_state()
 
+    def _style_file_items(self):
+        """Highlight unresolved files in the conflict list."""
+        colors = get_theme_colors()
+        pending = colors["warning_fg"]
+        for i in range(self._file_list.count()):
+            item = self._file_list.item(i)
+            if item:
+                item.setForeground(pending)
+
+    def _update_progress_style(self, remaining: int, total: int):
+        colors = get_theme_colors()
+        if total > 0 and remaining == 0:
+            chunk = colors["success_fg"].name()
+        else:
+            chunk = colors["warning_fg"].name()
+        self._progress_bar.setStyleSheet(
+            f"QProgressBar::chunk {{ background-color: {chunk}; }}"
+        )
+
     def _update_wizard_state(self):
         total = self.total_conflicts
         remaining = self.remaining_conflicts
         resolved = max(total - remaining, 0)
+        self._update_progress_style(remaining, total)
 
         if total == 0:
             self._header_label.setText("Merge Conflict Resolution")
@@ -308,11 +361,16 @@ class ConflictView(QWidget):
         if not conflict:
             return
 
+        ancestor = conflict.get("ancestor")
         ours = conflict.get("ours")
         theirs = conflict.get("theirs")
+        base_text = (
+            ancestor.decode("utf-8", errors="replace") if ancestor else ""
+        )
         ours_text = ours.decode("utf-8", errors="replace") if ours else ""
         theirs_text = theirs.decode("utf-8", errors="replace") if theirs else ""
 
+        self._base_editor.setPlainText(base_text)
         self._ours_editor.setPlainText(ours_text)
         self._theirs_editor.setPlainText(theirs_text)
         self._result_editor.setPlainText(ours_text)

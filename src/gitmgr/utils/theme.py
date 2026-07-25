@@ -44,6 +44,8 @@ _LIGHT_COLORS = {
     "blame_bg_6": QColor(240, 230, 255),
     # Discard button accent
     "danger_fg": QColor("#d73a49"),
+    "success_fg": QColor("#28a745"),
+    "warning_fg": QColor("#d29922"),
 }
 
 _DARK_COLORS = {
@@ -75,6 +77,8 @@ _DARK_COLORS = {
     "blame_bg_6": QColor(48, 40, 60),
     # Discard button accent
     "danger_fg": QColor("#f14c4c"),
+    "success_fg": QColor("#4ec959"),
+    "warning_fg": QColor("#e3b341"),
 }
 
 

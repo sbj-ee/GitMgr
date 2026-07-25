@@ -58,7 +58,7 @@ from gitmgr.views.create_pr_dialog import CreatePRDialog
 from gitmgr.views.diff_viewer import DiffViewer
 from gitmgr.views.image_diff_view import ImageDiffView, is_image_path
 from gitmgr.views.history_view import HistoryView
-from gitmgr.views.pullrequest_view import PullRequestListView
+from gitmgr.views.pullrequest_view import PullRequestView
 from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
@@ -71,7 +71,11 @@ from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
 from gitmgr.workers.pull_worker import PullWorker
-from gitmgr.workers.pr_worker import PullRequestWorker
+from gitmgr.workers.pr_worker import (
+    PullRequestActionWorker,
+    PullRequestDetailWorker,
+    PullRequestWorker,
+)
 from gitmgr.workers.push_worker import PushWorker
 from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.status_worker import StatusWorker
@@ -330,11 +334,20 @@ class MainWindow(QMainWindow):
         self._center_stack.addWidget(self._branch_compare_view)
 
         # Pull request list view (page 7)
-        self._pr_list_view = PullRequestListView()
-        self._pr_list_view.pr_selected.connect(self._on_pr_selected)
-        self._pr_list_view.create_pr_requested.connect(self._on_create_pr)
-        self._pr_list_view.refresh_requested.connect(self._on_refresh_prs)
-        self._center_stack.addWidget(self._pr_list_view)
+        self._pr_view = PullRequestView()
+        self._pr_view.pr_selected.connect(self._on_pr_selected)
+        self._pr_view.create_pr_requested.connect(self._on_create_pr)
+        self._pr_view.refresh_requested.connect(self._on_refresh_prs)
+        self._pr_view.merge_requested.connect(self._on_pr_merge_requested)
+        self._pr_view.close_requested.connect(self._on_pr_close_requested)
+        self._pr_view.reopen_requested.connect(self._on_pr_reopen_requested)
+        self._pr_view.comment_requested.connect(self._on_pr_comment_requested)
+        self._pr_view.review_requested.connect(self._on_pr_review_requested)
+        self._pr_view.open_in_browser_requested.connect(self._on_open_pr_url)
+        self._pr_view.reload_detail_requested.connect(self._load_pr_details)
+        self._center_stack.addWidget(self._pr_view)
+        self._selected_pr_number: int | None = None
+        self._pr_select_after_load: int | None = None
 
         # Revision browser view (page 8)
         self._revision_browser = RevisionBrowserView()
@@ -1571,11 +1584,11 @@ class MainWindow(QMainWindow):
         if not self._repo_path:
             return
 
-        pr_index = self._center_stack.indexOf(self._pr_list_view)
+        pr_index = self._center_stack.indexOf(self._pr_view)
         self._navigate_to_page(pr_index)
 
         if not PullRequestEngine.is_gh_available():
-            self._pr_list_view.show_unavailable(
+            self._pr_view.show_unavailable(
                 "GitHub CLI (gh) is not installed.\n\n"
                 "Install it from https://cli.github.com/ to use "
                 "pull request features."
@@ -1584,7 +1597,7 @@ class MainWindow(QMainWindow):
 
         engine = PullRequestEngine(self._repo_path)
         if not engine.is_gh_authenticated():
-            self._pr_list_view.show_unavailable(
+            self._pr_view.show_unavailable(
                 "GitHub CLI (gh) is not authenticated.\n\n"
                 "Run 'gh auth login' in a terminal to authenticate."
             )
@@ -1592,10 +1605,11 @@ class MainWindow(QMainWindow):
 
         self._load_pull_requests("open")
 
-    def _load_pull_requests(self, state: str):
+    def _load_pull_requests(self, state: str, select_number: int | None = None):
         """Start a background worker to load pull requests."""
         from PySide6.QtCore import QThreadPool
 
+        self._pr_select_after_load = select_number
         worker = PullRequestWorker(self._repo_path, state=state)
         worker.signals.finished.connect(self._on_pr_list_loaded)
         worker.signals.error.connect(self._on_pr_list_error)
@@ -1605,7 +1619,8 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _on_pr_list_loaded(self, prs):
         """Handle pull request list results."""
-        self._pr_list_view.refresh(prs)
+        self._pr_view.refresh(prs, select_number=self._pr_select_after_load)
+        self._pr_select_after_load = None
         self.statusBar().showMessage(
             f"Loaded {len(prs)} pull request(s)", 3000,
         )
@@ -1613,7 +1628,7 @@ class MainWindow(QMainWindow):
     @Slot(str, str)
     def _on_pr_list_error(self, msg, tb):
         """Handle pull request list error."""
-        self._pr_list_view.show_unavailable(f"Failed to load PRs:\n{msg}")
+        self._pr_view.show_unavailable(f"Failed to load PRs:\n{msg}")
         logger.error("PR list error: {}", msg)
 
     @Slot(str)
@@ -1624,11 +1639,154 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_pr_selected(self, pr):
+        """Load pull request details in the detail panel."""
+        self._selected_pr_number = pr.number
+        self._load_pr_details(pr.number)
+
+    def _load_pr_details(self, number: int):
+        """Start a background worker to load PR details."""
+        from PySide6.QtCore import QThreadPool
+
+        if not self._repo_path:
+            return
+
+        self._selected_pr_number = number
+        worker = PullRequestDetailWorker(self._repo_path, number)
+        worker.signals.finished.connect(self._on_pr_details_loaded)
+        worker.signals.error.connect(self._on_pr_details_error)
+        QThreadPool.globalInstance().start(worker)
+        self.statusBar().showMessage(f"Loading PR #{number}...", 3000)
+
+    @Slot(object)
+    def _on_pr_details_loaded(self, details):
+        """Handle loaded PR details."""
+        if self._selected_pr_number != details.number:
+            return
+        self._pr_view.show_details(details)
+        self.statusBar().showMessage(
+            f"Loaded PR #{details.number}", 3000,
+        )
+
+    @Slot(str, str)
+    def _on_pr_details_error(self, msg, tb):
+        """Handle PR detail load error."""
+        logger.error("PR detail error: {}", msg)
+        self._pr_view.show_detail_error(msg)
+        self.statusBar().showMessage(f"Failed to load PR details: {msg}", 5000)
+
+    @Slot(str)
+    def _on_open_pr_url(self, url: str):
         """Open a pull request URL in the browser."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
-        QDesktopServices.openUrl(QUrl(pr.url))
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _run_pr_action(
+        self,
+        action: str,
+        number: int,
+        *,
+        merge_method: str = "merge",
+        delete_branch: bool = False,
+        body: str = "",
+        review_event: str = "comment",
+        confirm_message: str | None = None,
+        success_message: str | None = None,
+    ):
+        """Run a PR action on a background worker."""
+        from PySide6.QtCore import QThreadPool
+
+        if not self._repo_path:
+            return
+        if confirm_message and not self._confirm_destructive(confirm_message):
+            return
+
+        worker = PullRequestActionWorker(
+            self._repo_path,
+            action,
+            number,
+            merge_method=merge_method,
+            delete_branch=delete_branch,
+            body=body,
+            review_event=review_event,
+        )
+        worker.signals.finished.connect(
+            lambda _: self._on_pr_action_finished(number, success_message)
+        )
+        worker.signals.error.connect(self._on_pr_action_error)
+        QThreadPool.globalInstance().start(worker)
+        self.statusBar().showMessage(f"Running PR action: {action}...", 5000)
+
+    def _on_pr_action_finished(
+        self, number: int, success_message: str | None
+    ):
+        """Refresh PR list and details after an action completes."""
+        if success_message:
+            self.statusBar().showMessage(success_message, 5000)
+        state = self._pr_view.current_state_filter
+        self._load_pull_requests(state, select_number=number)
+        self._load_pr_details(number)
+
+    @Slot(str, str)
+    def _on_pr_action_error(self, msg, tb):
+        """Handle PR action error."""
+        logger.error("PR action error: {}", msg)
+        QMessageBox.warning(self, "Pull Request Action Failed", msg)
+
+    @Slot(int, str, bool)
+    def _on_pr_merge_requested(self, number: int, method: str, delete_branch: bool):
+        branch_msg = "\nThe head branch will be deleted." if delete_branch else ""
+        self._run_pr_action(
+            "merge",
+            number,
+            merge_method=method,
+            delete_branch=delete_branch,
+            confirm_message=(
+                f"Merge pull request #{number} using {method}?{branch_msg}"
+            ),
+            success_message=f"Merged PR #{number}",
+        )
+
+    @Slot(int)
+    def _on_pr_close_requested(self, number: int):
+        self._run_pr_action(
+            "close",
+            number,
+            confirm_message=f"Close pull request #{number}?",
+            success_message=f"Closed PR #{number}",
+        )
+
+    @Slot(int)
+    def _on_pr_reopen_requested(self, number: int):
+        self._run_pr_action(
+            "reopen",
+            number,
+            success_message=f"Reopened PR #{number}",
+        )
+
+    @Slot(int, str)
+    def _on_pr_comment_requested(self, number: int, body: str):
+        if not body.strip():
+            QMessageBox.warning(self, "Missing Comment", "Comment text is required.")
+            return
+        self._run_pr_action(
+            "comment",
+            number,
+            body=body,
+            success_message=f"Comment posted on PR #{number}",
+        )
+
+    @Slot(int, str, str)
+    def _on_pr_review_requested(self, number: int, event: str, body: str):
+        label = event.replace("-", " ")
+        self._run_pr_action(
+            "review",
+            number,
+            body=body,
+            review_event=event,
+            success_message=f"Submitted {label} review on PR #{number}",
+        )
 
     @Slot()
     def _on_create_pr(self):

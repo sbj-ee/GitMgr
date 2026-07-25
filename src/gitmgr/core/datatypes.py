@@ -234,6 +234,35 @@ class PullRequestInfo:
 
 
 @dataclass(frozen=True)
+class PullRequestCommentInfo:
+    """A comment or review note on a pull request."""
+
+    author: str
+    body: str
+    created_at: str
+    kind: str = "comment"  # "comment", "review"
+
+
+@dataclass(frozen=True)
+class PullRequestDetails:
+    """Full pull request details for in-app review."""
+
+    number: int
+    title: str
+    body: str
+    state: str
+    author: str
+    base_branch: str
+    head_branch: str
+    url: str
+    is_draft: bool
+    mergeable: str  # MERGEABLE, CONFLICTING, UNKNOWN
+    merge_state_status: str
+    review_decision: str  # APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, ""
+    comments: tuple[PullRequestCommentInfo, ...]
+
+
+@dataclass(frozen=True)
 class SSHKeyInfo:
     """Information about a discovered SSH key."""
 

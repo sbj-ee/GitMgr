@@ -41,9 +41,10 @@ A cross-platform Git repository manager for macOS and Linux, inspired by [Git To
 - **Non-modal progress** -- status bar progress for background operations
 - **Repository state badge** -- visible indicator for merge, rebase, and other in-progress states
 - **Safety settings** -- optional confirmation before destructive operations
+- **Universal undo** -- Ctrl+Z reverses recent commits, merges, branch/tag deletes, stash drops, and more
 
 ### Integrations
-- **Pull requests** -- list, create, and filter PRs via GitHub CLI (`gh`)
+- **Pull requests** -- list, create, and filter PRs via GitHub CLI (`gh`); in-app review (approve, request changes, comment), merge (merge commit, squash, rebase), close/reopen, and comment without leaving the app
 - **Open on GitHub/GitLab** -- jump to repo, commit, or branch in the browser
 - **SSH key management** -- discover keys, per-host key overrides, key generation
 - **Preferences dialog** -- unified settings (General, Accounts, SSH Keys tabs)
@@ -90,7 +91,7 @@ gitmgr /path/to/repo
 ## Development
 
 ```bash
-# Run all tests (529 tests)
+# Run all tests (547 tests)
 pytest
 
 # Run core layer tests
@@ -134,6 +135,7 @@ src/gitmgr/
 │   ├── lfs_ops.py           # Git LFS helpers
 │   ├── stats_ops.py         # Repository statistics
 │   ├── snapshot_ops.py      # Working-copy snapshots
+│   ├── undo_ops.py          # Universal undo stack
 │   ├── search_ops.py        # Commit search
 │   ├── patch_ops.py         # Patch export/apply
 │   ├── editor_ops.py        # Open files in external editor
@@ -160,6 +162,7 @@ src/gitmgr/
 │   ├── rebase_view.py
 │   ├── branch_comparison_view.py
 │   ├── pullrequest_view.py
+│   ├── pullrequest_detail_view.py
 │   ├── grep_panel.py
 │   ├── gitmoji_picker.py
 │   ├── search_dialog.py

@@ -153,3 +153,100 @@ class TestGhErrors:
         ):
             with pytest.raises(PullRequestError, match="timed out"):
                 engine.list_pull_requests()
+
+
+class TestViewPullRequest:
+    def test_view_pr_details(self, engine):
+        mock_data = json.dumps({
+            "number": 42,
+            "title": "Add feature",
+            "body": "Detailed description",
+            "state": "OPEN",
+            "author": {"login": "octocat"},
+            "baseRefName": "main",
+            "headRefName": "feature",
+            "url": "https://github.com/owner/repo/pull/42",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "APPROVED",
+            "comments": [{
+                "author": {"login": "dev"},
+                "body": "Looks good",
+                "createdAt": "2026-01-01T12:00:00Z",
+            }],
+            "reviews": [{
+                "author": {"login": "reviewer"},
+                "body": "",
+                "state": "APPROVED",
+                "submittedAt": "2026-01-02T12:00:00Z",
+            }],
+        })
+        mock_result = MagicMock(returncode=0, stdout=mock_data, stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+            details = engine.view_pull_request(42)
+
+        assert details.number == 42
+        assert details.body == "Detailed description"
+        assert details.mergeable == "MERGEABLE"
+        assert details.review_decision == "APPROVED"
+        assert len(details.comments) == 2
+        assert details.comments[0].kind == "comment"
+        assert details.comments[1].kind == "review"
+
+
+class TestPullRequestActions:
+    def test_merge_pull_request(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.merge_pull_request(42, merge_method="squash", delete_branch=True)
+
+        cmd = run.call_args[0][0]
+        assert cmd[:4] == ["gh", "pr", "merge", "42"]
+        assert "--squash" in cmd
+        assert "--delete-branch" in cmd
+
+    def test_close_pull_request(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.close_pull_request(7)
+
+        assert run.call_args[0][0] == ["gh", "pr", "close", "7"]
+
+    def test_reopen_pull_request(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.reopen_pull_request(7)
+
+        assert run.call_args[0][0] == ["gh", "pr", "reopen", "7"]
+
+    def test_comment_on_pull_request(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.comment_on_pull_request(5, "Nice work")
+
+        assert run.call_args[0][0] == [
+            "gh", "pr", "comment", "5", "--body", "Nice work",
+        ]
+
+    def test_comment_requires_body(self, engine):
+        with pytest.raises(PullRequestError, match="Comment body is required"):
+            engine.comment_on_pull_request(5, "   ")
+
+    def test_review_pull_request_approve(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.review_pull_request(9, "approve", body="LGTM")
+
+        assert run.call_args[0][0] == [
+            "gh", "pr", "review", "9", "--approve", "--body", "LGTM",
+        ]
+
+    def test_review_pull_request_request_changes(self, engine):
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+            engine.review_pull_request(9, "request-changes", body="Fix tests")
+
+        cmd = run.call_args[0][0]
+        assert "--request-changes" in cmd
+        assert "--body" in cmd

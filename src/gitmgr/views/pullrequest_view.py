@@ -1,4 +1,4 @@
-"""Pull request list view."""
+"""Pull request list and detail views."""
 
 from __future__ import annotations
 
@@ -9,25 +9,22 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from gitmgr.core.datatypes import PullRequestInfo
+from gitmgr.core.datatypes import PullRequestDetails, PullRequestInfo
+from gitmgr.views.pullrequest_detail_view import PullRequestDetailPanel
 
 
 class PullRequestListView(QWidget):
-    """Displays a list of pull requests with filter and create controls.
-
-    Signals:
-        pr_selected(object): A PullRequestInfo was double-clicked.
-        create_pr_requested(): User wants to create a new PR.
-        refresh_requested(str): Refresh with the given state filter.
-    """
+    """Table of pull requests with filter and create controls."""
 
     pr_selected = Signal(object)
+    open_in_browser_requested = Signal(object)
     create_pr_requested = Signal()
     refresh_requested = Signal(str)
 
@@ -38,9 +35,8 @@ class PullRequestListView(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(0, 0, 0, 0)
 
-        # Toolbar
         toolbar = QHBoxLayout()
         toolbar.addWidget(QLabel("Pull Requests"))
         toolbar.addStretch()
@@ -64,7 +60,6 @@ class PullRequestListView(QWidget):
 
         layout.addLayout(toolbar)
 
-        # Table
         self._table = QTableWidget()
         self._table.setColumnCount(5)
         self._table.setHorizontalHeaderLabels(
@@ -82,17 +77,25 @@ class PullRequestListView(QWidget):
             1, QHeaderView.ResizeMode.Stretch
         )
         self._table.verticalHeader().hide()
+        self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.doubleClicked.connect(self._on_double_click)
         layout.addWidget(self._table)
 
-        # Unavailable message (hidden by default)
         self._unavailable_label = QLabel()
         self._unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._unavailable_label.setWordWrap(True)
         self._unavailable_label.hide()
         layout.addWidget(self._unavailable_label)
 
-    def refresh(self, prs: list[PullRequestInfo]):
+    @property
+    def current_state_filter(self) -> str:
+        return self._state_combo.currentText().lower()
+
+    def refresh(
+        self,
+        prs: list[PullRequestInfo],
+        select_number: int | None = None,
+    ):
         """Update the table with new PR data."""
         self._prs = prs
         self._table.setRowCount(len(prs))
@@ -109,6 +112,18 @@ class PullRequestListView(QWidget):
             self._table.setItem(row, 3, QTableWidgetItem(pr.base_branch))
             self._table.setItem(row, 4, QTableWidgetItem(pr.state))
 
+        if not prs:
+            self._table.clearSelection()
+            return
+
+        select_row = 0
+        if select_number is not None:
+            for row, pr in enumerate(prs):
+                if pr.number == select_number:
+                    select_row = row
+                    break
+        self._table.selectRow(select_row)
+
     def show_unavailable(self, reason: str):
         """Show a message when PRs are not available."""
         self._table.hide()
@@ -120,7 +135,98 @@ class PullRequestListView(QWidget):
         self.refresh_requested.emit(text.lower())
 
     @Slot()
-    def _on_double_click(self):
+    def _on_selection_changed(self):
         row = self._table.currentRow()
         if 0 <= row < len(self._prs):
             self.pr_selected.emit(self._prs[row])
+
+    @Slot()
+    def _on_double_click(self):
+        row = self._table.currentRow()
+        if 0 <= row < len(self._prs):
+            self.open_in_browser_requested.emit(self._prs[row])
+
+
+class PullRequestView(QWidget):
+    """Master-detail pull request view with in-app review and merge."""
+
+    create_pr_requested = Signal()
+    refresh_requested = Signal(str)
+    pr_selected = Signal(object)
+    merge_requested = Signal(int, str, bool)
+    close_requested = Signal(int)
+    reopen_requested = Signal(int)
+    comment_requested = Signal(int, str)
+    review_requested = Signal(int, str, str)
+    open_in_browser_requested = Signal(str)
+    reload_detail_requested = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._setup_ui()
+
+    def _setup_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._list = PullRequestListView()
+        self._detail = PullRequestDetailPanel()
+        splitter.addWidget(self._list)
+        splitter.addWidget(self._detail)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 4)
+        layout.addWidget(splitter)
+
+        self._list.create_pr_requested.connect(self.create_pr_requested)
+        self._list.refresh_requested.connect(self.refresh_requested)
+        self._list.pr_selected.connect(self._on_pr_selected)
+        self._list.open_in_browser_requested.connect(
+            lambda pr: self.open_in_browser_requested.emit(pr.url)
+        )
+
+        self._detail.merge_requested.connect(self.merge_requested)
+        self._detail.close_requested.connect(self.close_requested)
+        self._detail.reopen_requested.connect(self.reopen_requested)
+        self._detail.comment_requested.connect(self.comment_requested)
+        self._detail.review_requested.connect(self.review_requested)
+        self._detail.open_in_browser_requested.connect(
+            self.open_in_browser_requested
+        )
+        self._detail.reload_requested.connect(self.reload_detail_requested)
+
+    def refresh(
+        self,
+        prs: list[PullRequestInfo],
+        select_number: int | None = None,
+    ):
+        """Update the PR list."""
+        self._list.refresh(prs, select_number=select_number)
+        if not prs:
+            self._detail.clear()
+
+    def show_unavailable(self, reason: str):
+        """Show a message when PRs are not available."""
+        self._list.show_unavailable(reason)
+        self._detail.clear()
+
+    def show_loading(self, pr: PullRequestInfo):
+        """Show loading state in the detail panel."""
+        self._detail.show_loading(pr)
+
+    def show_details(self, details: PullRequestDetails):
+        """Show full PR details."""
+        self._detail.show_details(details)
+
+    def show_detail_error(self, message: str):
+        """Show a detail-panel error."""
+        self._detail.show_error(message)
+
+    @property
+    def current_state_filter(self) -> str:
+        return self._list.current_state_filter
+
+    @Slot(object)
+    def _on_pr_selected(self, pr: PullRequestInfo):
+        self.pr_selected.emit(pr)
+        self._detail.show_loading(pr)

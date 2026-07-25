@@ -81,10 +81,15 @@ class StatusBarProgress(QWidget):
     def on_finished(self, result):
         """Handle operation completion — auto-hide after delay."""
         self._message_label.setText("Done")
+        self._message_label.setStyleSheet("font-size: 11px;")
         self._progress_bar.setRange(0, 1)
         self._progress_bar.setValue(1)
         self._cancel_btn.setEnabled(False)
         self._hide_timer.start(2000)
+
+    def stop(self):
+        """Mark the current operation complete (alias for on_finished)."""
+        self.on_finished(None)
 
     @Slot(str, str)
     def on_error(self, message: str, traceback_str: str):

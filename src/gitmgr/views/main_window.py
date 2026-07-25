@@ -3991,25 +3991,42 @@ class MainWindow(QMainWindow):
         from gitmgr.workers.sync_worker import SyncWorker
 
         self._progress_widget.start("Syncing...")
-        worker = SyncWorker(self._repo_path, "origin")
-        worker.signals.finished.connect(self._on_sync_complete)
-        worker.signals.error.connect(self._on_worker_error)
-        worker.signals.message.connect(
-            lambda msg: self._progress_widget.update_message(msg)
+        worker = SyncWorker(
+            self._repo_path,
+            "origin",
+            preferred_ssh_key=self._resolve_ssh_key(),
         )
+        worker.signals.progress.connect(self._progress_widget.update_progress)
+        worker.signals.message.connect(self._progress_widget.update_message)
+        worker.signals.finished.connect(self._progress_widget.on_finished)
+        worker.signals.finished.connect(self._on_sync_complete)
+        worker.signals.error.connect(self._progress_widget.on_error)
+        worker.signals.error.connect(
+            lambda msg, tb: self._on_remote_error(msg, tb, "sync")
+        )
+        self._progress_widget.cancelled.connect(worker.cancel)
         QThreadPool.globalInstance().start(worker)
 
     @Slot(object)
     def _on_sync_complete(self, result: dict):
         """Handle sync worker completion."""
-        self._progress_widget.stop()
         if result.get("phase") == "complete":
-            self.statusBar().showMessage("Sync complete", 5000)
+            pull = result.get("pull", {})
+            merge = pull.get("merge", "ok")
+            self.statusBar().showMessage(f"Sync complete ({merge})", 5000)
         elif result.get("phase") == "pull":
             merge_result = result.get("result", {}).get("merge", "unknown")
             if merge_result == "conflicts":
+                try:
+                    repo = pygit2.Repository(self._repo_path)
+                    engine = MergeEngine(repo)
+                    conflict_data = engine.get_conflicts()
+                    self._conflict_view.set_conflicts(conflict_data)
+                    self._navigate_to_page(2)
+                except Exception as exc:
+                    logger.error("Failed to load sync conflicts: {}", exc)
                 self.statusBar().showMessage(
-                    "Sync stopped: conflicts during pull", 5000
+                    "Sync stopped: resolve pull conflicts to continue", 5000
                 )
             else:
                 self.statusBar().showMessage(

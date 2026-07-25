@@ -43,6 +43,8 @@ from gitmgr.core.merge_ops import MergeEngine
 from gitmgr.core.repository import GitRepository
 from gitmgr.core.stash_ops import StashEngine
 from gitmgr.core.staging import StagingEngine
+from gitmgr.core.exceptions import UndoError
+from gitmgr.core.undo_ops import UndoEngine, UndoStack
 from gitmgr.core.pullrequest_ops import PullRequestEngine
 from gitmgr.core.remote_ops import RemoteEngine
 from gitmgr.core.tag_ops import TagEngine
@@ -96,6 +98,8 @@ class MainWindow(QMainWindow):
         self._tab_states: list[dict] = []
         self._current_tab_index: int = -1
         self._switching_tabs: bool = False
+        self._undo_guard: bool = False
+        self._empty_undo_stack = UndoStack()
 
         # Navigation history (per-tab, stored in tab_states)
         self._nav_back: list[tuple[int, dict]] = []
@@ -504,10 +508,10 @@ class MainWindow(QMainWindow):
 
         repo_menu.addSeparator()
 
-        self._undo_commit_action = QAction("&Undo Last Commit", self)
+        self._undo_commit_action = QAction("&Undo", self)
         self._undo_commit_action.setShortcut(QKeySequence("Ctrl+Z"))
         self._undo_commit_action.setEnabled(False)
-        self._undo_commit_action.triggered.connect(self._on_undo_last_commit)
+        self._undo_commit_action.triggered.connect(self._on_universal_undo)
         repo_menu.addAction(self._undo_commit_action)
 
         self._apply_patch_action = QAction("&Apply Patch...", self)
@@ -863,8 +867,8 @@ class MainWindow(QMainWindow):
                 self._on_create_tag, "", category="Tags",
             ),
             PaletteCommand(
-                "Undo Last Commit", "Undo last commit (keep changes staged)",
-                self._on_undo_last_commit, "Ctrl+Z", category="Repository",
+                "Undo", "Undo the last Git operation",
+                self._on_universal_undo, "Ctrl+Z", category="Repository",
             ),
             PaletteCommand(
                 "Show Reflog", "View HEAD reflog with undo",
@@ -1266,6 +1270,7 @@ class MainWindow(QMainWindow):
         self._grep_action.setEnabled(True)
         self._terminal_action.setEnabled(True)
         self._undo_commit_action.setEnabled(True)
+        self._update_undo_action()
         self._compare_branches_action.setEnabled(True)
         self._apply_patch_action.setEnabled(True)
         self._pull_requests_action.setEnabled(True)
@@ -1706,6 +1711,7 @@ class MainWindow(QMainWindow):
         try:
             from gitmgr.core.branch_ops import BranchEngine
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_entry(UndoEngine.record_branch_delete(repo, name))
             engine = BranchEngine(repo)
             engine.delete_branch(name)
             self._refresh_sidebar()
@@ -1723,6 +1729,7 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(repo, "merge", name)
             engine = MergeEngine(repo)
             result = engine.merge_branch(name)
 
@@ -1821,6 +1828,7 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_head(repo, "Complete merge", reset_mode="mixed")
             user = repo.default_signature
             tree = repo.index.write_tree()
             head_oid = repo.head.target
@@ -1891,6 +1899,7 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_entry(UndoEngine.record_tag_delete(repo, name))
             engine = TagEngine(repo)
             engine.delete(name)
             self._refresh_sidebar()
@@ -2223,6 +2232,14 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            stashes = self._repo.list_stashes() if self._repo else []
+            if index < len(stashes):
+                stash = stashes[index]
+                self._record_undo_entry(
+                    UndoEngine.record_stash_drop(
+                        stash.oid, index, stash.message
+                    )
+                )
             engine = StashEngine(repo)
             engine.drop(index)
             self._refresh_sidebar()
@@ -2411,6 +2428,7 @@ class MainWindow(QMainWindow):
 
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_head(repo, "Interactive rebase", reset_mode="mixed")
             engine = RebaseEngine(repo)
             new_oid = engine.execute_rebase(steps)
             self._rebase_view.clear()
@@ -2444,6 +2462,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_head(
+                repo, f"Cherry-pick {oid[:8]}", reset_mode="mixed"
+            )
             engine = CommitEngine(repo)
             new_oid = engine.cherry_pick(oid)
             self._refresh_status()
@@ -2466,6 +2487,7 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(repo, "discard", path)
             engine = StagingEngine(repo)
             engine.discard_file(path)
             self._refresh_status()
@@ -2489,6 +2511,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(
+                repo, "discard hunk", f"{file_path}#{hunk_index + 1}"
+            )
             engine = StagingEngine(repo)
             engine.discard_hunk(file_path, hunk_index)
             self._refresh_status()
@@ -2515,6 +2540,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(
+                repo, "discard lines", f"{file_path}#{hunk_index + 1}"
+            )
             engine = StagingEngine(repo)
             engine.discard_lines(file_path, hunk_index, line_indices)
             self._refresh_status()
@@ -2731,6 +2759,13 @@ class MainWindow(QMainWindow):
         """Execute pull, optionally with explicit credentials."""
         if not self._repo_path:
             return
+
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            op = "Pull (rebase)" if rebase else "Pull"
+            self._record_undo_head(repo, op, reset_mode="mixed")
+        except UndoError:
+            pass
 
         from PySide6.QtCore import QThreadPool
 
@@ -3075,6 +3110,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(
+                repo, "discard hunks", file_path or "working tree"
+            )
             engine = StagingEngine(repo)
             for idx in hunk_indices:
                 engine.discard_hunk(file_path, idx)
@@ -3126,6 +3164,9 @@ class MainWindow(QMainWindow):
             gpg_sign = self._settings_mgr.gpg_sign_commits
             gpg_key_id = self._settings_mgr.gpg_key_id
 
+            action = "Amend commit" if is_amend else "Commit"
+            self._record_undo_head(repo, action, reset_mode="soft")
+
             if is_amend:
                 oid = engine.amend_commit(
                     message=message, gpg_sign=gpg_sign, gpg_key_id=gpg_key_id
@@ -3160,29 +3201,12 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.debug("Could not load HEAD message for amend: {}", exc)
 
-    # ── Undo last commit ──────────────────────────────────────────────
+    # ── Undo last commit (legacy menu alias) ──────────────────────────
 
     @Slot()
     def _on_undo_last_commit(self):
-        """Undo the last commit, keeping changes staged."""
-        if not self._repo_path:
-            return
-        if not self._confirm_destructive("Undo last commit? Changes will be kept as staged."):
-            return
-        try:
-            repo = pygit2.Repository(self._repo_path)
-            engine = CommitEngine(repo)
-            parent_oid = engine.undo_last_commit(mode="soft")
-            self._refresh_status()
-            self._refresh_history()
-            self._refresh_sidebar()
-            self._update_window_for_repo()
-            self.statusBar().showMessage(
-                f"Undid last commit (now at {parent_oid[:8]})", 5000
-            )
-        except Exception as exc:
-            logger.error("Undo last commit failed: {}", exc)
-            QMessageBox.warning(self, "Undo Failed", str(exc))
+        """Backward-compatible alias for universal undo."""
+        self._on_universal_undo()
 
     # ── Error handling ───────────────────────────────────────────────
 
@@ -3534,6 +3558,9 @@ class MainWindow(QMainWindow):
             deleted = 0
             for name in names:
                 try:
+                    self._record_undo_entry(
+                        UndoEngine.record_branch_delete(repo, name)
+                    )
                     engine.delete_branch(name)
                     deleted += 1
                 except Exception as exc:
@@ -3791,6 +3818,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_head(
+                repo, f"Revert {oid[:8]}", reset_mode="mixed"
+            )
             engine = CommitEngine(repo)
             new_oid = engine.revert_commit(oid)
             self._refresh_status()
@@ -3819,6 +3849,9 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_head(
+                repo, f"Reset ({mode}) to {oid[:8]}", reset_mode=mode
+            )
             engine = CommitEngine(repo)
             engine.reset_to_commit(oid, mode)
             self._refresh_status()
@@ -4251,6 +4284,7 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
+            self._record_undo_snapshot(repo, "discard all", "working copy")
             repo.checkout_head(
                 strategy=pygit2.GIT_CHECKOUT_FORCE
             )
@@ -4290,6 +4324,79 @@ class MainWindow(QMainWindow):
             self._auto_fetch_timer.start()
         else:
             self._auto_fetch_timer.stop()
+
+    # ── Universal undo ────────────────────────────────────────────────
+
+    def _undo_stack(self) -> UndoStack:
+        """Return the undo stack for the active repository tab."""
+        if (
+            self._current_tab_index < 0
+            or self._current_tab_index >= len(self._tab_states)
+        ):
+            return self._empty_undo_stack
+        state = self._tab_states[self._current_tab_index]
+        if "undo_stack" not in state:
+            state["undo_stack"] = UndoStack()
+        return state["undo_stack"]
+
+    def _record_undo_entry(self, entry) -> None:
+        if self._undo_guard or not self._repo_path:
+            return
+        self._undo_stack().record(entry)
+        self._update_undo_action()
+
+    def _record_undo_head(
+        self, repo: pygit2.Repository, description: str, *, reset_mode: str = "mixed"
+    ) -> None:
+        try:
+            self._record_undo_entry(
+                UndoEngine.record_head(repo, description, reset_mode=reset_mode)
+            )
+        except UndoError:
+            pass
+
+    def _record_undo_snapshot(
+        self, repo: pygit2.Repository, operation: str, message: str = ""
+    ) -> None:
+        try:
+            self._record_undo_entry(
+                UndoEngine.record_snapshot(repo, operation, message)
+            )
+        except UndoError as exc:
+            logger.debug("Could not record undo snapshot: {}", exc)
+
+    def _update_undo_action(self) -> None:
+        stack = self._undo_stack()
+        enabled = bool(self._repo_path) and stack.can_undo()
+        self._undo_commit_action.setEnabled(enabled)
+        if enabled and stack.peek() is not None:
+            desc = stack.peek().description
+            self._undo_commit_action.setText(f"&Undo {desc}")
+            self._undo_commit_action.setToolTip(f"Undo: {desc}")
+        else:
+            self._undo_commit_action.setText("&Undo")
+            self._undo_commit_action.setToolTip("Undo last Git operation")
+
+    @Slot()
+    def _on_universal_undo(self) -> None:
+        """Undo the most recent recorded Git operation (Ctrl+Z)."""
+        if not self._repo_path or not self._undo_stack().can_undo():
+            return
+        try:
+            repo = pygit2.Repository(self._repo_path)
+            self._undo_guard = True
+            message = UndoEngine.apply_undo(repo, self._undo_stack())
+            self._refresh_status()
+            self._refresh_history()
+            self._refresh_sidebar()
+            self._update_window_for_repo()
+            self.statusBar().showMessage(message, 5000)
+        except UndoError as exc:
+            logger.error("Undo failed: {}", exc)
+            QMessageBox.warning(self, "Undo Failed", str(exc))
+        finally:
+            self._undo_guard = False
+            self._update_undo_action()
 
     def _confirm_destructive(self, message: str) -> bool:
         """Show a confirmation dialog for destructive operations.

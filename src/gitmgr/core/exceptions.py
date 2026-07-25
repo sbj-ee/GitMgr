@@ -86,3 +86,7 @@ class WorktreeError(GitMgrError):
 
 class SnapshotError(GitMgrError):
     """Raised when a snapshot operation fails."""
+
+
+class UndoError(GitMgrError):
+    """Raised when an undo operation fails."""

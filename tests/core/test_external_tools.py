@@ -11,7 +11,24 @@ from gitmgr.core.external_tools import (
     detect_merge_tools,
     launch_diff_tool,
     launch_merge_tool,
+    resolve_tool_path,
 )
+
+
+class TestResolveToolPath:
+    def test_resolve_absolute_path(self, tmp_path):
+        exe = tmp_path / "meld"
+        exe.write_text("#!/bin/sh\n")
+        exe.chmod(0o755)
+        assert resolve_tool_path(str(exe)) == str(exe)
+
+    def test_resolve_path_command(self):
+        with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"):
+            assert resolve_tool_path("meld") == "/usr/bin/meld"
+
+    def test_resolve_missing(self):
+        with patch("gitmgr.core.external_tools.shutil.which", return_value=None):
+            assert resolve_tool_path("missing-tool") is None
 
 
 class TestDetectDiffTools:

@@ -730,7 +730,6 @@ class MainWindow(QMainWindow):
         pref_action.setShortcut(QKeySequence("Ctrl+,"))
         pref_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         pref_action.triggered.connect(self._on_preferences)
-        remote_menu.addAction(pref_action)
 
         # View menu
         view_menu = menubar.addMenu("&View")
@@ -774,6 +773,8 @@ class MainWindow(QMainWindow):
         git_config_action = QAction("Git &Config...", self)
         git_config_action.triggered.connect(self._on_show_git_config)
         help_menu.addAction(git_config_action)
+
+        help_menu.addAction(pref_action)
 
         help_menu.addSeparator()
 
@@ -3872,18 +3873,25 @@ class MainWindow(QMainWindow):
         self._revision_browser.set_commit(self._repo, oid)
         self._navigate_to_page(8)
 
+    def _pick_external_tool(self, tool_kind: str) -> str:
+        """Prompt the user to choose an external diff or merge tool."""
+        from gitmgr.views.external_tool_dialog import ExternalToolDialog
+
+        dialog = ExternalToolDialog(tool_kind, parent=self)
+        if dialog.exec() != ExternalToolDialog.DialogCode.Accepted:
+            return ""
+        return dialog.selected_tool
+
     @Slot()
     def _on_external_diff(self):
         """Open the current diff in an external diff tool."""
         from gitmgr.utils.settings import SettingsManager
+
         tool = SettingsManager().external_diff_tool
         if not tool:
-            QMessageBox.information(
-                self, "No Diff Tool",
-                "No external diff tool configured.\n"
-                "Set one in Preferences > General > External Tools.",
-            )
-            return
+            tool = self._pick_external_tool("diff")
+            if not tool:
+                return
         diff = self._diff_viewer.current_diff
         if not diff or not self._repo_path:
             return
@@ -3921,12 +3929,9 @@ class MainWindow(QMainWindow):
         from gitmgr.utils.settings import SettingsManager
         tool = SettingsManager().external_merge_tool
         if not tool:
-            QMessageBox.information(
-                self, "No Merge Tool",
-                "No external merge tool configured.\n"
-                "Set one in Preferences > General > External Tools.",
-            )
-            return
+            tool = self._pick_external_tool("merge")
+            if not tool:
+                return
         if not self._repo_path:
             return
         # Find the conflict data

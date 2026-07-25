@@ -28,6 +28,15 @@ def _platform_key() -> str:
     return "darwin" if sys.platform == "darwin" else "linux"
 
 
+def resolve_tool_path(tool: str) -> str | None:
+    """Resolve a tool command name or executable path."""
+    if not tool:
+        return None
+    if os.path.isfile(tool) and os.access(tool, os.X_OK):
+        return tool
+    return shutil.which(tool)
+
+
 def detect_diff_tools() -> list[str]:
     """Scan PATH for known diff tools.
 
@@ -66,7 +75,7 @@ def launch_diff_tool(
     Returns the Popen handle. Caller should monitor or wait on it.
     Temp files are left for the tool to read (cleaned up on app exit).
     """
-    tool_path = shutil.which(tool)
+    tool_path = resolve_tool_path(tool)
     if not tool_path:
         raise ExternalToolError(f"Diff tool not found: {tool}")
 
@@ -100,7 +109,7 @@ def launch_merge_tool(
     The merge tool writes its result to output_path.
     Returns the Popen handle.
     """
-    tool_path = shutil.which(tool)
+    tool_path = resolve_tool_path(tool)
     if not tool_path:
         raise ExternalToolError(f"Merge tool not found: {tool}")
 

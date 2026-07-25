@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.credentials import list_ssh_keys
+from gitmgr.core.external_tools import detect_diff_tools, detect_merge_tools
 from gitmgr.core.datatypes import SSHKeyInfo
 from gitmgr.utils.settings import SettingsManager
 from gitmgr.utils.theme import apply_theme, available_themes, current_theme
@@ -151,7 +153,6 @@ class _GeneralTab(QWidget):
         self._diff_tool_combo = QComboBox()
         self._diff_tool_combo.setEditable(True)
         self._diff_tool_combo.addItem("(None)")
-        from gitmgr.core.external_tools import detect_diff_tools
         for tool in detect_diff_tools():
             self._diff_tool_combo.addItem(tool)
         saved_diff = self._settings.external_diff_tool
@@ -162,12 +163,14 @@ class _GeneralTab(QWidget):
             else:
                 self._diff_tool_combo.setEditText(saved_diff)
         self._diff_tool_combo.currentTextChanged.connect(self._on_diff_tool_changed)
-        tools_form.addRow("Diff tool:", self._diff_tool_combo)
+        tools_form.addRow(
+            "Diff tool:",
+            self._make_tool_row(self._diff_tool_combo),
+        )
 
         self._merge_tool_combo = QComboBox()
         self._merge_tool_combo.setEditable(True)
         self._merge_tool_combo.addItem("(None)")
-        from gitmgr.core.external_tools import detect_merge_tools
         for tool in detect_merge_tools():
             self._merge_tool_combo.addItem(tool)
         saved_merge = self._settings.external_merge_tool
@@ -178,7 +181,10 @@ class _GeneralTab(QWidget):
             else:
                 self._merge_tool_combo.setEditText(saved_merge)
         self._merge_tool_combo.currentTextChanged.connect(self._on_merge_tool_changed)
-        tools_form.addRow("Merge tool:", self._merge_tool_combo)
+        tools_form.addRow(
+            "Merge tool:",
+            self._make_tool_row(self._merge_tool_combo),
+        )
 
         # External editor
         self._editor_edit = QLineEdit()
@@ -265,6 +271,28 @@ class _GeneralTab(QWidget):
         layout.addWidget(safety_group)
 
         layout.addStretch()
+
+    def _make_tool_row(self, combo: QComboBox) -> QWidget:
+        browse_btn = QPushButton("Browse...")
+        browse_btn.setFixedWidth(72)
+        browse_btn.clicked.connect(lambda: self._browse_tool(combo))
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(combo)
+        row.addWidget(browse_btn)
+        wrapper = QWidget()
+        wrapper.setLayout(row)
+        return wrapper
+
+    def _browse_tool(self, combo: QComboBox):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Tool Executable",
+            "",
+            "Executables (*);;All Files (*)",
+        )
+        if path:
+            combo.setEditText(path)
 
     @Slot(str)
     def _on_theme_changed(self, name: str):

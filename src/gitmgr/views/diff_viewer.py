@@ -778,7 +778,9 @@ class DiffViewer(QWidget):
         self._external_btn.setFixedHeight(22)
         self._external_btn.setStyleSheet(_btn_ss())
         self._external_btn.clicked.connect(self.external_diff_requested)
-        self._external_btn.setToolTip("Open in external diff tool")
+        self._external_btn.setToolTip(
+            "Open in external diff tool (configure on first use)"
+        )
         header.addWidget(self._external_btn)
 
         self._mode_btn = QPushButton("Split")

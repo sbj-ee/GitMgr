@@ -291,6 +291,17 @@ QTabBar::tab:selected {
     color: #22863a;
 }
 
+#appLogoButton {
+    padding: 2px;
+    border: none;
+    background: transparent;
+}
+
+#appLogoButton:hover {
+    background-color: #e1e4e8;
+    border-radius: 4px;
+}
+
 /* Merge conflict banner and wizard */
 #conflictBanner {
     background-color: #fff3cd;

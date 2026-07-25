@@ -80,6 +80,7 @@ from gitmgr.workers.pr_worker import (
     PullRequestWorker,
 )
 from gitmgr.workers.push_worker import PushWorker
+from gitmgr.utils.icons import app_icon
 from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.status_worker import StatusWorker
 
@@ -780,6 +781,17 @@ class MainWindow(QMainWindow):
         toolbar.setObjectName("MainToolbar")
         toolbar.setMovable(False)
         self.addToolBar(toolbar)
+
+        logo_btn = QToolButton(self)
+        logo_btn.setObjectName("appLogoButton")
+        logo_btn.setIcon(app_icon())
+        logo_btn.setIconSize(QSize(24, 24))
+        logo_btn.setToolTip(APP_DISPLAY_NAME)
+        logo_btn.setAutoRaise(True)
+        logo_btn.setFixedSize(30, 30)
+        logo_btn.clicked.connect(self._on_about)
+        toolbar.addWidget(logo_btn)
+        toolbar.addSeparator()
 
         self._back_action = QAction("\u25C0", self)  # ◀
         self._back_action.setToolTip("Navigate back (Alt+Left)")

@@ -771,6 +771,12 @@ class MainWindow(QMainWindow):
         # Help menu
         help_menu = menubar.addMenu("&Help")
 
+        git_config_action = QAction("Git &Config...", self)
+        git_config_action.triggered.connect(self._on_show_git_config)
+        help_menu.addAction(git_config_action)
+
+        help_menu.addSeparator()
+
         about_action = QAction("&About GitMgr", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
@@ -1009,6 +1015,11 @@ class MainWindow(QMainWindow):
             PaletteCommand(
                 "Preferences", "Open application preferences",
                 self._on_preferences, "Ctrl+,", category="Application",
+                requires_repo=False,
+            ),
+            PaletteCommand(
+                "Git Config", "Show effective Git configuration",
+                self._on_show_git_config, "", category="Application",
                 requires_repo=False,
             ),
             PaletteCommand(
@@ -4538,6 +4549,20 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Open terminal failed: {}", exc)
             QMessageBox.warning(self, "Terminal Error", str(exc))
+
+    @Slot()
+    def _on_show_git_config(self):
+        """Show the user's effective Git configuration."""
+        try:
+            from gitmgr.core.git_config_ops import collect_git_config_info
+            from gitmgr.views.git_config_dialog import GitConfigDialog
+
+            info = collect_git_config_info(self._repo_path)
+            dialog = GitConfigDialog(info, parent=self)
+            dialog.exec()
+        except Exception as exc:
+            logger.error("Git config lookup failed: {}", exc)
+            QMessageBox.warning(self, "Git Config Error", str(exc))
 
     @Slot()
     def _on_about(self):

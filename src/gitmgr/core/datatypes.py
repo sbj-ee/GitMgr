@@ -341,3 +341,24 @@ class SnapshotInfo:
     operation: str
     message: str
     commit_oid: str
+
+
+@dataclass(frozen=True)
+class GitConfigEntry:
+    """A Git configuration key/value and where it is defined."""
+
+    key: str
+    value: str
+    origin: str
+
+
+@dataclass(frozen=True)
+class GitConfigInfo:
+    """Effective Git configuration for display."""
+
+    git_version: str
+    global_config_path: str
+    local_config_path: str | None
+    repo_path: str | None
+    summary_entries: tuple[GitConfigEntry, ...]
+    all_entries: tuple[GitConfigEntry, ...]

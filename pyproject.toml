@@ -51,6 +51,9 @@ gitmgr = "gitmgr.app:main"
 where = ["src"]
 include = ["gitmgr*"]
 
+[tool.setuptools.package-data]
+gitmgr = ["resources/**/*.svg", "resources/**/*.qss"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

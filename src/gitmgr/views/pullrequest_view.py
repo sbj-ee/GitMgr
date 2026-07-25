@@ -28,6 +28,7 @@ class PullRequestListView(QWidget):
     open_in_browser_requested = Signal(object)
     create_pr_requested = Signal()
     refresh_requested = Signal(str)
+    setup_github_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,6 +89,11 @@ class PullRequestListView(QWidget):
         self._unavailable_label.hide()
         layout.addWidget(self._unavailable_label)
 
+        self._setup_github_btn = QPushButton("Set Up GitHub Connection")
+        self._setup_github_btn.hide()
+        self._setup_github_btn.clicked.connect(self.setup_github_requested.emit)
+        layout.addWidget(self._setup_github_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
+
     @property
     def current_state_filter(self) -> str:
         return self._state_combo.currentText().lower()
@@ -125,11 +131,12 @@ class PullRequestListView(QWidget):
                     break
         self._table.selectRow(select_row)
 
-    def show_unavailable(self, reason: str):
+    def show_unavailable(self, reason: str, show_setup: bool = False):
         """Show a message when PRs are not available."""
         self._table.hide()
         self._unavailable_label.setText(reason)
         self._unavailable_label.show()
+        self._setup_github_btn.setVisible(show_setup)
 
     @Slot(str)
     def _on_state_changed(self, text: str):
@@ -161,6 +168,7 @@ class PullRequestView(QWidget):
     review_requested = Signal(int, str, str)
     open_in_browser_requested = Signal(str)
     reload_detail_requested = Signal(int)
+    setup_github_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -187,6 +195,7 @@ class PullRequestView(QWidget):
         self._list.open_in_browser_requested.connect(
             lambda pr: self.open_in_browser_requested.emit(pr.url)
         )
+        self._list.setup_github_requested.connect(self.setup_github_requested)
 
         self._detail.merge_requested.connect(self.merge_requested)
         self._detail.close_requested.connect(self.close_requested)
@@ -208,9 +217,9 @@ class PullRequestView(QWidget):
         if not prs:
             self._detail.clear()
 
-    def show_unavailable(self, reason: str):
+    def show_unavailable(self, reason: str, show_setup: bool = False):
         """Show a message when PRs are not available."""
-        self._list.show_unavailable(reason)
+        self._list.show_unavailable(reason, show_setup=show_setup)
         self._detail.clear()
 
     def show_loading(self, pr: PullRequestInfo):

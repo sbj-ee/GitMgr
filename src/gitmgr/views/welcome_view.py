@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.constants import APP_DISPLAY_NAME
+from gitmgr.utils.icons import app_icon
 from gitmgr.utils.settings import SettingsManager
 
 
@@ -43,6 +44,15 @@ class WelcomeView(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(60, 40, 60, 40)
+
+        logo = QLabel()
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon = app_icon()
+        if not icon.isNull():
+            pixmap = icon.pixmap(96, 96)
+            if not pixmap.isNull():
+                logo.setPixmap(pixmap)
+        layout.addWidget(logo)
 
         # Title
         title = QLabel(APP_DISPLAY_NAME)

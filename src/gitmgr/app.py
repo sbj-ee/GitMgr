@@ -123,6 +123,9 @@ def main():
     from gitmgr.utils.theme import apply_theme, current_theme
     apply_theme(current_theme())
 
+    from gitmgr.utils.icons import apply_app_icon
+    apply_app_icon(app)
+
     mgr = GitMgrApp()
     window = mgr.create_window()
     window.show()

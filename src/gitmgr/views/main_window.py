@@ -369,6 +369,7 @@ class MainWindow(QMainWindow):
         self._pr_view.review_requested.connect(self._on_pr_review_requested)
         self._pr_view.open_in_browser_requested.connect(self._on_open_pr_url)
         self._pr_view.reload_detail_requested.connect(self._load_pr_details)
+        self._pr_view.setup_github_requested.connect(self._on_setup_github_for_prs)
         self._center_stack.addWidget(self._pr_view)
         self._selected_pr_number: int | None = None
         self._pr_select_after_load: int | None = None
@@ -625,6 +626,10 @@ class MainWindow(QMainWindow):
             lambda: self._open_conflict_wizard(True)
         )
         repo_menu.addAction(self._resolve_conflicts_action)
+
+        self._connection_action = QAction("GitHub &Connection...", self)
+        self._connection_action.triggered.connect(self._on_setup_github_connection)
+        repo_menu.addAction(self._connection_action)
 
         self._pull_requests_action = QAction("&Pull Requests...", self)
         self._pull_requests_action.setEnabled(False)
@@ -930,6 +935,11 @@ class MainWindow(QMainWindow):
                 "Open Conflict Wizard", "Resolve merge conflicts step by step",
                 lambda: self._open_conflict_wizard(True),
                 "Ctrl+4", category="Repository",
+            ),
+            PaletteCommand(
+                "GitHub Connection", "Set up GitHub authentication",
+                self._on_setup_github_connection, "",
+                category="Repository", requires_repo=False,
             ),
             PaletteCommand(
                 "Commit", "Create a commit from staged changes",
@@ -1790,7 +1800,8 @@ class MainWindow(QMainWindow):
             self._pr_view.show_unavailable(
                 "GitHub CLI (gh) is not installed.\n\n"
                 "Install it from https://cli.github.com/ to use "
-                "pull request features."
+                "pull request features.",
+                show_setup=True,
             )
             return
 
@@ -1798,7 +1809,8 @@ class MainWindow(QMainWindow):
         if not engine.is_gh_authenticated():
             self._pr_view.show_unavailable(
                 "GitHub CLI (gh) is not authenticated.\n\n"
-                "Run 'gh auth login' in a terminal to authenticate."
+                "Use the connection assistant to sign in with GitHub.",
+                show_setup=True,
             )
             return
 
@@ -3194,76 +3206,117 @@ class MainWindow(QMainWindow):
 
     def _resolve_ssh_key(self) -> str | None:
         """Determine the SSH key to use for the current remote."""
-        from gitmgr.core.credentials import _extract_host
-        from gitmgr.utils.settings import SettingsManager
+        from gitmgr.core.credentials import extract_host, resolve_preferred_ssh_key
 
-        settings = SettingsManager()
-        # Check per-host override first
+        if not self._repo:
+            return None
+        remotes = self._repo.list_remotes()
+        if not remotes:
+            return None
+        host = extract_host(remotes[0].url)
+        return resolve_preferred_ssh_key(host)
+
+    def _get_primary_remote_info(self) -> tuple[str | None, str, bool]:
+        """Return remote URL, host, and whether the URL uses SSH."""
+        from gitmgr.core.credentials import extract_host, is_ssh_url
+
+        host = "github.com"
+        remote_url = None
+        is_ssh = False
         if self._repo:
             remotes = self._repo.list_remotes()
             if remotes:
-                host = _extract_host(remotes[0].url)
-                host_keys = settings.ssh_host_keys
-                if host in host_keys:
-                    return host_keys[host]
-        # Fall back to default key
-        default = settings.default_ssh_key
-        return default if default else None
+                remote_url = remotes[0].url
+                host = extract_host(remote_url)
+                is_ssh = is_ssh_url(remote_url)
+        return remote_url, host, is_ssh
+
+    @Slot()
+    def _on_setup_github_connection(self):
+        """Open the GitHub connection assistant."""
+        remote_url, host, is_ssh = self._get_primary_remote_info()
+        focus = "ssh" if is_ssh else "https"
+        if not remote_url:
+            focus = "auto"
+        from gitmgr.views.connection_assistant_dialog import show_connection_assistant
+
+        verified = show_connection_assistant(
+            self,
+            host=host,
+            remote_url=remote_url,
+            focus=focus,
+        )
+        if verified and self._center_stack.currentWidget() is self._pr_view:
+            self._on_show_pull_requests()
+
+    @Slot()
+    def _on_setup_github_for_prs(self):
+        """Open the connection assistant focused on GitHub CLI auth."""
+        remote_url, host, _ = self._get_primary_remote_info()
+        from gitmgr.views.connection_assistant_dialog import show_connection_assistant
+
+        verified = show_connection_assistant(
+            self,
+            host=host,
+            remote_url=remote_url,
+            focus="gh",
+        )
+        if verified:
+            self._on_show_pull_requests()
 
     def _on_remote_error(self, message: str, traceback_str: str, operation: str):
         """Handle remote operation errors, prompting for credentials on auth failure."""
         logger.error("{} error: {}", operation.title(), message)
         self.statusBar().showMessage(f"Error: {message}", 5000)
 
-        # Detect authentication failures from error messages
-        auth_keywords = [
-            "authentication", "credential", "401", "403",
-            "invalid username or password", "bad credentials",
-            "authorization failed", "could not read username",
-        ]
-        is_auth_error = any(kw in message.lower() for kw in auth_keywords)
+        from gitmgr.core.credentials import (
+            is_authentication_error,
+            is_ssh_authentication_error,
+            is_ssh_url,
+        )
 
-        if not is_auth_error:
-            # Show retry dialog for general network errors
+        if not is_authentication_error(message):
             retry_map = {
                 "fetch": self._do_fetch,
                 "push": self._do_push,
                 "pull": self._do_pull,
+                "sync": self._on_sync,
+                "force push": self._on_force_push_with_lease,
             }
             cb = retry_map.get(operation)
             if cb:
                 self._show_network_error(operation, message, cb)
             return
 
-        # Extract host from first remote URL
-        host = "github.com"
-        if self._repo:
-            remotes = self._repo.list_remotes()
-            if remotes:
-                from gitmgr.core.credentials import _extract_host
-                host = _extract_host(remotes[0].url)
+        remote_url, host, is_ssh = self._get_primary_remote_info()
+        if is_ssh or is_ssh_authentication_error(message):
+            focus = "ssh"
+        elif remote_url and is_ssh_url(remote_url):
+            focus = "ssh"
+        else:
+            focus = "https"
 
-        from gitmgr.views.credential_prompt import CredentialPromptDialog
-        from PySide6.QtWidgets import QDialog
+        from gitmgr.views.connection_assistant_dialog import show_connection_assistant
 
-        dialog = CredentialPromptDialog(host, parent=self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        verified = show_connection_assistant(
+            self,
+            host=host,
+            remote_url=remote_url,
+            focus=focus,
+        )
+        if not verified:
             return
 
-        username = dialog.username
-        password = dialog.password
-
-        if dialog.save_credentials:
-            from gitmgr.core.credentials import git_credential_approve
-            git_credential_approve(host, username, password)
-
-        # Retry the operation with new credentials
         if operation == "fetch":
-            self._do_fetch(username=username, password=password)
+            self._do_fetch()
         elif operation == "push":
-            self._do_push(username=username, password=password)
+            self._do_push()
         elif operation == "pull":
-            self._do_pull(username=username, password=password)
+            self._do_pull()
+        elif operation == "sync":
+            self._on_sync()
+        elif operation == "force push":
+            self._on_force_push_with_lease()
 
     # ── Staging operations ───────────────────────────────────────────
 
@@ -3696,11 +3749,32 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_clone_repository(self):
         """Show clone dialog."""
+        from gitmgr.core.credentials import extract_host, is_ssh_authentication_error, is_ssh_url
         from gitmgr.views.clone_dialog import CloneDialog
+        from gitmgr.views.connection_assistant_dialog import show_connection_assistant
 
         dialog = CloneDialog(parent=self)
         dialog.clone_completed.connect(self.open_repository)
+
+        def _on_clone_auth_help(url: str, message: str):
+            focus = "ssh" if is_ssh_authentication_error(message) or is_ssh_url(url) else "https"
+            host = extract_host(url)
+            verified = show_connection_assistant(
+                self,
+                host=host,
+                remote_url=url,
+                focus=focus,
+            )
+            if verified:
+                dialog.retry_clone(preferred_ssh_key=self._resolve_ssh_key_for_url(url))
+
+        dialog.connection_help_requested.connect(_on_clone_auth_help)
         dialog.exec()
+
+    def _resolve_ssh_key_for_url(self, url: str) -> str | None:
+        from gitmgr.core.credentials import extract_host, resolve_preferred_ssh_key
+
+        return resolve_preferred_ssh_key(extract_host(url))
 
     @Slot()
     def _on_bookmark_current_repo(self):

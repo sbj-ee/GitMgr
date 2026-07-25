@@ -198,6 +198,207 @@ def _extract_host(url: str) -> str:
     return url.split("/", 1)[0].split("@")[-1].split(":")[0]
 
 
+extract_host = _extract_host
+
+
+def is_ssh_url(url: str) -> bool:
+    """Return True if the URL uses SSH transport."""
+    return url.startswith("git@") or url.startswith("ssh://")
+
+
+def is_https_url(url: str) -> bool:
+    """Return True if the URL uses HTTPS transport."""
+    return url.startswith("https://") or url.startswith("http://")
+
+
+def is_authentication_error(message: str) -> bool:
+    """Return True if an error message likely indicates an auth failure."""
+    lowered = message.lower()
+    auth_keywords = [
+        "authentication",
+        "credential",
+        "401",
+        "403",
+        "invalid username or password",
+        "bad credentials",
+        "authorization failed",
+        "could not read username",
+        "permission denied",
+        "publickey",
+        "access rights",
+        "auth",
+    ]
+    return any(kw in lowered for kw in auth_keywords)
+
+
+def is_ssh_authentication_error(message: str) -> bool:
+    """Return True if the error likely indicates SSH auth failure."""
+    lowered = message.lower()
+    ssh_keywords = [
+        "publickey",
+        "permission denied",
+        "ssh",
+        "key",
+        "host key verification failed",
+        "git@",
+    ]
+    return any(kw in lowered for kw in ssh_keywords)
+
+
+def resolve_preferred_ssh_key(host: str) -> str | None:
+    """Resolve the preferred SSH private key path for a host."""
+    from gitmgr.utils.settings import SettingsManager
+
+    settings = SettingsManager()
+    host_keys = settings.ssh_host_keys
+    if host in host_keys and host_keys[host]:
+        return host_keys[host]
+    default = settings.default_ssh_key
+    return default if default else None
+
+
+def check_ssh_connection(
+    host: str,
+    preferred_ssh_key: str | None = None,
+) -> tuple[bool, str]:
+    """Test SSH authentication to a git host via ``ssh -T git@host``."""
+    import shlex
+
+    cmd = [
+        "ssh",
+        "-T",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+    ]
+    if preferred_ssh_key:
+        cmd.extend(["-i", preferred_ssh_key])
+    cmd.append(f"git@{host}")
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        return False, str(exc)
+
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if "successfully authenticated" in output.lower():
+        return True, output.strip() or "SSH authentication succeeded."
+    if proc.returncode == 0:
+        return True, output.strip() or "SSH connection succeeded."
+    return False, output.strip() or f"SSH test failed (exit {proc.returncode})."
+
+
+def check_git_remote_access(
+    url: str,
+    username: str | None = None,
+    password: str | None = None,
+    preferred_ssh_key: str | None = None,
+) -> tuple[bool, str]:
+    """Verify git can read from a remote URL via ``git ls-remote``."""
+    import shlex
+    from urllib.parse import quote, urlparse, urlunparse
+
+    test_url = url
+    if username and password and is_https_url(url):
+        parsed = urlparse(url)
+        user = quote(username, safe="")
+        token = quote(password, safe="")
+        netloc = f"{user}:{token}@{parsed.hostname or ''}"
+        if parsed.port:
+            netloc += f":{parsed.port}"
+        test_url = urlunparse((
+            parsed.scheme,
+            netloc,
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        ))
+
+    env = os.environ.copy()
+    if preferred_ssh_key:
+        env["GIT_SSH_COMMAND"] = (
+            f"ssh -i {shlex.quote(preferred_ssh_key)} "
+            "-o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+        )
+
+    try:
+        proc = subprocess.run(
+            ["git", "ls-remote", test_url, "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        return False, str(exc)
+
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode == 0 and output.strip():
+        return True, "Remote access verified."
+    return False, output.strip() or f"Remote test failed (exit {proc.returncode})."
+
+
+def get_gh_auth_status() -> dict[str, object]:
+    """Return GitHub CLI availability and authentication status."""
+    import shutil
+
+    if not shutil.which("gh"):
+        return {
+            "available": False,
+            "authenticated": False,
+            "detail": "GitHub CLI (gh) is not installed.",
+        }
+
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return {
+            "available": True,
+            "authenticated": False,
+            "detail": str(exc),
+        }
+
+    detail = (proc.stdout or "") + (proc.stderr or "")
+    detail = detail.strip() or f"gh auth status exited with {proc.returncode}"
+    return {
+        "available": True,
+        "authenticated": proc.returncode == 0,
+        "detail": detail,
+    }
+
+
+def launch_gh_auth_login() -> tuple[bool, str]:
+    """Start ``gh auth login`` using the web flow."""
+    import shutil
+
+    if not shutil.which("gh"):
+        return False, "GitHub CLI (gh) is not installed."
+
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "login", "--web", "--git-protocol", "https"],
+            timeout=300,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        return False, str(exc)
+
+    if proc.returncode == 0:
+        return True, "GitHub CLI authentication completed."
+    return False, f"gh auth login failed (exit {proc.returncode})."
+
+
 def git_credential_approve(host: str, username: str, password: str) -> bool:
     """Store credentials via ``git credential approve``.
 

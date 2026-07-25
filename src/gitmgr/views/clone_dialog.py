@@ -19,6 +19,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from gitmgr.core.credentials import (
+    extract_host,
+    is_authentication_error,
+    is_ssh_authentication_error,
+    is_ssh_url,
+    resolve_preferred_ssh_key,
+)
 from gitmgr.workers.clone_worker import CloneWorker
 
 
@@ -52,15 +59,21 @@ class CloneDialog(QDialog):
 
     Signals:
         clone_completed(str): Emitted with the cloned repository path on success.
+        connection_help_requested(str, str): url, error message for auth failures.
     """
 
     clone_completed = Signal(str)
+    connection_help_requested = Signal(str, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Clone Repository")
         self.setMinimumWidth(500)
         self._worker: CloneWorker | None = None
+        self._pending_url = ""
+        self._pending_username: str | None = None
+        self._pending_password: str | None = None
+        self._pending_ssh_key: str | None = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -135,6 +148,18 @@ class CloneDialog(QDialog):
         if directory:
             self._path_edit.setText(directory)
 
+    def retry_clone(
+        self,
+        username: str | None = None,
+        password: str | None = None,
+        preferred_ssh_key: str | None = None,
+    ):
+        """Retry cloning with updated credentials."""
+        self._pending_username = username
+        self._pending_password = password
+        self._pending_ssh_key = preferred_ssh_key
+        self._start_clone()
+
     @Slot()
     def _on_clone(self):
         """Validate inputs, disable the form, and start the clone worker."""
@@ -150,14 +175,31 @@ class CloneDialog(QDialog):
             )
             return
 
-        # Disable inputs during clone
+        self._pending_url = url
+        if self._pending_ssh_key is None and is_ssh_url(url):
+            host = extract_host(url)
+            self._pending_ssh_key = resolve_preferred_ssh_key(host)
+        self._start_clone()
+
+    def _start_clone(self):
+        url = self._pending_url or self._url_edit.text().strip()
+        path = self._path_edit.text().strip()
+        if not url or not path:
+            return
+
         self._set_inputs_enabled(False)
         self._progress_bar.setRange(0, 0)
         self._progress_bar.show()
         self._status_label.setText("Cloning...")
         self._status_label.show()
 
-        self._worker = CloneWorker(url=url, path=path)
+        self._worker = CloneWorker(
+            url=url,
+            path=path,
+            username=self._pending_username,
+            password=self._pending_password,
+            preferred_ssh_key=self._pending_ssh_key,
+        )
         self._worker.signals.progress.connect(self._on_progress)
         self._worker.signals.message.connect(self._on_message)
         self._worker.signals.finished.connect(self._on_finished)
@@ -192,6 +234,24 @@ class CloneDialog(QDialog):
         self._progress_bar.hide()
         self._status_label.hide()
         self._set_inputs_enabled(True)
+
+        if is_authentication_error(message):
+            focus = "ssh" if is_ssh_authentication_error(message) else "https"
+            reply = QMessageBox.question(
+                self,
+                "Authentication Required",
+                f"Clone failed due to authentication:\n\n{message}\n\n"
+                "Open the GitHub Connection Assistant to set up access?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply == QMessageBox.StandardButton.Yes:
+                self.connection_help_requested.emit(
+                    self._url_edit.text().strip(),
+                    message,
+                )
+            return
+
         QMessageBox.warning(
             self, "Clone Failed", f"Failed to clone repository:\n\n{message}"
         )

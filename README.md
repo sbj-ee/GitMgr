@@ -7,36 +7,44 @@ A cross-platform Git repository manager for macOS and Linux, inspired by [Git To
 ### Core Git Operations
 - **Repository management** -- open, clone, and manage multiple repos via tabs
 - **Staging** -- file, hunk, and line-level staging/unstaging with checkboxes
-- **Commit** -- create, amend, quick commit (Ctrl+Enter)
+- **Commit** -- create, amend, quick commit (Ctrl+Enter), GPG signing
 - **Branching** -- create, checkout, delete, merge with conflict resolution
 - **Tags** -- lightweight and annotated tag creation/deletion
 - **Stash** -- save, apply, pop, drop, preview; quick stash pop via double-click
 - **Remotes** -- fetch, push, pull with progress; pull with rebase support
-- **Cherry-pick** -- pick commits from history context menu
+- **Cherry-pick, revert, reset** -- from history context menu
 - **Interactive rebase** -- pick, squash, fixup, drop, reorder commits
 - **Git Flow** -- initialize, start/finish feature, release, and hotfix branches
+- **Worktrees** -- list and manage linked worktrees from the sidebar
+- **LFS** -- list and inspect Git LFS tracked files
 
 ### Visual Tools
 - **Commit graph** -- DAG lane visualization in history view
 - **Diff viewer** -- unified and side-by-side modes, word-level highlighting, syntax highlighting (Pygments)
+- **Revision browser** -- browse file contents at any commit with syntax highlighting
 - **Blame view** -- per-line author/date annotation
 - **File history** -- commit log filtered to a single file
 - **Image diff** -- side-by-side comparison for image files
 - **Branch comparison** -- ahead/behind commit view between branches
 - **Commit search** -- search by message, author, or SHA
+- **Grep panel** -- search file contents across the working tree
 
 ### UI & Workflow
-- **Sidebar** -- workspace tree (Working Copy, History, Pull Requests) + branches, tags, remotes, stashes, submodules
+- **Sidebar** -- workspace tree (Working Copy, History, Pull Requests) + branches, tags, remotes, stashes, submodules, worktrees
 - **Repository tabs** -- work on multiple repos simultaneously (Ctrl+Tab, Ctrl+W)
+- **Multi-window** -- open additional main windows for side-by-side repo work
 - **Command palette** -- quick access to all commands (Ctrl+Shift+P)
-- **Keyboard shortcuts** -- customizable shortcuts manager
+- **Keyboard shortcuts** -- common operations bound to standard shortcuts
 - **Dark/light themes** -- toggle with QSS theming
 - **Welcome screen** -- recent repositories and quick actions
 - **File tree view** -- hierarchical file display with drag-and-drop staging
 - **Non-modal progress** -- status bar progress for background operations
+- **Repository state badge** -- visible indicator for merge, rebase, and other in-progress states
+- **Safety settings** -- optional confirmation before destructive operations
 
 ### Integrations
 - **Pull requests** -- list, create, and filter PRs via GitHub CLI (`gh`)
+- **Open on GitHub/GitLab** -- jump to repo, commit, or branch in the browser
 - **SSH key management** -- discover keys, per-host key overrides, key generation
 - **Preferences dialog** -- unified settings (General, Accounts, SSH Keys tabs)
 - **Credential management** -- HTTPS PATs, SSH keys, `git credential` helper integration
@@ -44,12 +52,16 @@ A cross-platform Git repository manager for macOS and Linux, inspired by [Git To
 - **Auto-stash** -- automatically stash/restore on branch switch
 - **Reflog** -- view and undo operations via reflog
 - **Submodules** -- list and update submodules from sidebar
+- **External tools** -- launch configured diff/merge tools
+- **Gitmoji picker** -- insert emoji prefixes into commit messages
+- **Repository statistics** -- contributor, commit, and disk usage summary
 
 ## Requirements
 
 - Python 3.11+
 - macOS or Linux
 - `gh` CLI (optional, for pull request integration)
+- `gpg` (optional, for signed commits)
 
 ## Installation
 
@@ -67,14 +79,18 @@ pip install -e ".[dev]"
 # Run the application
 python -m gitmgr
 
+# Open a repository on launch
+python -m gitmgr /path/to/repo
+
 # Or use the installed entry point
 gitmgr
+gitmgr /path/to/repo
 ```
 
 ## Development
 
 ```bash
-# Run all tests (229 tests)
+# Run all tests (529 tests)
 pytest
 
 # Run core layer tests
@@ -83,6 +99,9 @@ pytest tests/core/ -v
 # Run model/view tests
 pytest tests/models/ -v
 pytest tests/views/ -v
+
+# Run worker tests
+pytest tests/workers/ -v
 
 # Run a single test
 pytest tests/core/test_staging.py::TestStaging::test_stage_file -v
@@ -96,25 +115,33 @@ Strict three-layer separation:
 src/gitmgr/
 ├── core/          # Git operations (pure Python + pygit2, NO Qt imports)
 │   ├── repository.py      # GitRepository wrapper
-│   ├── staging.py          # Stage/unstage operations
-│   ├── diff_engine.py      # Diff computation
-│   ├── commit_ops.py       # Commit, amend, cherry-pick
-│   ├── branch_ops.py       # Branch CRUD + checkout
-│   ├── log_walker.py       # Commit history traversal
-│   ├── graph_builder.py    # DAG graph computation
-│   ├── merge_ops.py        # Merge + conflict resolution
-│   ├── tag_ops.py          # Tag operations
-│   ├── stash_ops.py        # Stash operations
-│   ├── blame_engine.py     # Git blame
-│   ├── reflog_ops.py       # Reflog + undo
-│   ├── rebase_ops.py       # Interactive rebase
-│   ├── remote_ops.py       # Fetch, push, pull
-│   ├── gitflow_ops.py      # Git Flow workflows
-│   ├── submodule_ops.py    # Submodule operations
-│   ├── pullrequest_ops.py  # GitHub PR integration (gh CLI)
-│   ├── credentials.py      # SSH key discovery + credential callbacks
-│   ├── datatypes.py        # Shared dataclasses
-│   └── exceptions.py       # Custom exceptions
+│   ├── staging.py           # Stage/unstage operations
+│   ├── diff_engine.py       # Diff computation
+│   ├── commit_ops.py        # Commit, amend, cherry-pick, GPG signing
+│   ├── branch_ops.py        # Branch CRUD + checkout
+│   ├── log_walker.py        # Commit history traversal
+│   ├── graph_builder.py     # DAG graph computation
+│   ├── merge_ops.py         # Merge + conflict resolution
+│   ├── tag_ops.py           # Tag operations
+│   ├── stash_ops.py         # Stash operations
+│   ├── blame_engine.py      # Git blame
+│   ├── reflog_ops.py        # Reflog + undo
+│   ├── rebase_ops.py        # Interactive rebase
+│   ├── remote_ops.py        # Fetch, push, pull
+│   ├── gitflow_ops.py       # Git Flow workflows
+│   ├── submodule_ops.py     # Submodule operations
+│   ├── worktree_ops.py      # Worktree management
+│   ├── lfs_ops.py           # Git LFS helpers
+│   ├── stats_ops.py         # Repository statistics
+│   ├── snapshot_ops.py      # Working-copy snapshots
+│   ├── search_ops.py        # Commit search
+│   ├── patch_ops.py         # Patch export/apply
+│   ├── editor_ops.py        # Open files in external editor
+│   ├── external_tools.py    # Diff/merge tool launchers
+│   ├── pullrequest_ops.py   # GitHub PR integration (gh CLI)
+│   ├── credentials.py       # SSH key discovery + credential callbacks
+│   ├── datatypes.py         # Shared dataclasses
+│   └── exceptions.py        # Custom exceptions
 ├── models/        # Qt Model/View data models
 │   ├── file_status_model.py
 │   └── commit_log_model.py
@@ -124,6 +151,7 @@ src/gitmgr/
 │   ├── working_copy_view.py
 │   ├── history_view.py
 │   ├── diff_viewer.py
+│   ├── revision_browser.py
 │   ├── commit_panel.py
 │   ├── commit_detail.py
 │   ├── conflict_view.py
@@ -132,12 +160,19 @@ src/gitmgr/
 │   ├── rebase_view.py
 │   ├── branch_comparison_view.py
 │   ├── pullrequest_view.py
-│   ├── create_pr_dialog.py
-│   ├── image_diff_view.py
+│   ├── grep_panel.py
+│   ├── gitmoji_picker.py
 │   ├── search_dialog.py
 │   ├── command_palette.py
 │   ├── welcome_view.py
 │   ├── preferences_dialog.py
+│   ├── clone_dialog.py
+│   ├── remote_dialog.py
+│   ├── repo_stats_dialog.py
+│   ├── create_pr_dialog.py
+│   ├── create_tag_dialog.py
+│   ├── coauthor_dialog.py
+│   ├── image_diff_view.py
 │   ├── credentials_dialog.py
 │   ├── credential_prompt.py
 │   ├── progress_dialog.py
@@ -150,6 +185,8 @@ src/gitmgr/
 │   ├── fetch_worker.py
 │   ├── push_worker.py
 │   ├── pull_worker.py
+│   ├── clone_worker.py
+│   ├── sync_worker.py
 │   └── pr_worker.py
 ├── delegates/     # Custom item delegates
 │   ├── graph_delegate.py

@@ -107,9 +107,8 @@ class MainWindow(QMainWindow):
         self._refresh_timer.setInterval(STATUS_DEBOUNCE_MS)
         self._refresh_timer.timeout.connect(self._refresh_status)
 
-        # Auto-fetch timer (every 5 minutes)
+        # Auto-fetch timer (interval configured from settings when repo opens)
         self._auto_fetch_timer = QTimer(self)
-        self._auto_fetch_timer.setInterval(5 * 60 * 1000)
         self._auto_fetch_timer.timeout.connect(self._auto_fetch)
 
         self._setup_ui()
@@ -1117,7 +1116,7 @@ class MainWindow(QMainWindow):
         self._refresh_history()
         self._refresh_sidebar()
         self._update_sync_indicators()
-        self._auto_fetch_timer.start()
+        self._configure_auto_fetch_timer()
 
         # Set commit panel context
         branch = self._repo.head_branch_name or ""
@@ -1165,7 +1164,7 @@ class MainWindow(QMainWindow):
         self._nav_back = list(state.get("nav_back", []))
         self._nav_forward = list(state.get("nav_forward", []))
         self._update_nav_actions()
-        self._auto_fetch_timer.start()
+        self._configure_auto_fetch_timer()
 
     @Slot(int)
     def _on_tab_switched(self, index: int):
@@ -1882,13 +1881,7 @@ class MainWindow(QMainWindow):
         """Delete a tag after confirmation."""
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self,
-            "Delete Tag",
-            f"Delete tag '{name}'?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(f"Delete tag '{name}'?"):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -2405,13 +2398,9 @@ class MainWindow(QMainWindow):
             return
         from gitmgr.core.rebase_ops import RebaseEngine
 
-        reply = QMessageBox.question(
-            self,
-            "Execute Rebase",
-            "This will rewrite commit history. Continue?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(
+            "This will rewrite commit history. Continue?"
+        ):
             return
 
         try:
@@ -2442,6 +2431,10 @@ class MainWindow(QMainWindow):
     def _on_cherry_pick(self, oid: str):
         """Cherry-pick a commit onto the current branch."""
         if not self._repo_path:
+            return
+        if not self._confirm_destructive(
+            f"Cherry-pick commit {oid[:8]} onto the current branch?"
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -2782,14 +2775,7 @@ class MainWindow(QMainWindow):
 
         settings = SettingsManager()
 
-        # Auto-fetch interval
-        interval = settings.auto_fetch_interval_seconds
-        if interval > 0:
-            self._auto_fetch_timer.setInterval(interval * 1000)
-            if not self._auto_fetch_timer.isActive() and self._repo_path:
-                self._auto_fetch_timer.start()
-        else:
-            self._auto_fetch_timer.stop()
+        self._configure_auto_fetch_timer()
 
         # Auto-stash toggle sync
         self._auto_stash_action.setChecked(settings.auto_stash_enabled)
@@ -3071,12 +3057,9 @@ class MainWindow(QMainWindow):
         file_path = self._diff_viewer.current_file_path
         if not file_path:
             return
-        reply = QMessageBox.question(
-            self, "Discard Hunks",
-            f"Discard {len(hunk_indices)} selected hunk(s)? This cannot be undone.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(
+            f"Discard {len(hunk_indices)} selected hunk(s)? This cannot be undone."
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -3533,11 +3516,7 @@ class MainWindow(QMainWindow):
                 f"Delete {len(names)} stale branch(es)?\n\n"
                 + "\n".join(f"  - {n}" for n in names)
             )
-            reply = QMessageBox.question(
-                self, "Delete Stale Branches", msg,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if reply != QMessageBox.StandardButton.Yes:
+            if not self._confirm_destructive(msg):
                 return
 
             deleted = 0
@@ -3794,6 +3773,10 @@ class MainWindow(QMainWindow):
         """Revert a commit."""
         if not self._repo_path:
             return
+        if not self._confirm_destructive(
+            f"Revert commit {oid[:8]}? This will create a new revert commit."
+        ):
+            return
         try:
             repo = pygit2.Repository(self._repo_path)
             engine = CommitEngine(repo)
@@ -3818,6 +3801,10 @@ class MainWindow(QMainWindow):
                 f"Reset to {oid[:8]}?"
             ):
                 return
+        elif not self._confirm_destructive(
+            f"Reset ({mode}) to {oid[:8]}?"
+        ):
+            return
         try:
             repo = pygit2.Repository(self._repo_path)
             engine = CommitEngine(repo)
@@ -3914,12 +3901,7 @@ class MainWindow(QMainWindow):
     def _on_remove_remote(self, name: str):
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self, "Remove Remote",
-            f"Remove remote '{name}'?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(f"Remove remote '{name}'?"):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -3935,12 +3917,9 @@ class MainWindow(QMainWindow):
     def _on_delete_remote_branch(self, remote_name: str, branch_name: str):
         if not self._repo_path:
             return
-        reply = QMessageBox.question(
-            self, "Delete Remote Branch",
-            f"Delete '{branch_name}' from '{remote_name}'?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if not self._confirm_destructive(
+            f"Delete '{branch_name}' from '{remote_name}'?"
+        ):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
@@ -4278,6 +4257,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Editor Error", str(exc))
 
     # ── TP16: Confirm Destructive Operations ─────────────────────────
+
+    def _configure_auto_fetch_timer(self):
+        """Apply auto-fetch interval from settings and start/stop the timer."""
+        interval = self._settings_mgr.auto_fetch_interval_seconds
+        if interval > 0 and self._repo_path:
+            self._auto_fetch_timer.setInterval(interval * 1000)
+            self._auto_fetch_timer.start()
+        else:
+            self._auto_fetch_timer.stop()
 
     def _confirm_destructive(self, message: str) -> bool:
         """Show a confirmation dialog for destructive operations.

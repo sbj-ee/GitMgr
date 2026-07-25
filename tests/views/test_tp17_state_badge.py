@@ -24,3 +24,34 @@ def test_confirm_destructive_returns_true_when_disabled(qtbot):
         assert window._confirm_destructive("Test message") is True
     finally:
         window._settings_mgr.confirm_destructive_ops = True
+
+
+def test_configure_auto_fetch_timer_uses_settings(qtbot):
+    """Auto-fetch timer should use the saved interval when a repo is open."""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._settings_mgr.auto_fetch_interval_seconds = 120
+    window._repo_path = "/tmp/example.git"
+    try:
+        window._configure_auto_fetch_timer()
+        assert window._auto_fetch_timer.interval() == 120_000
+        assert window._auto_fetch_timer.isActive()
+    finally:
+        window._auto_fetch_timer.stop()
+        window._repo_path = None
+        window._settings_mgr.auto_fetch_interval_seconds = 300
+
+
+def test_configure_auto_fetch_timer_stops_when_disabled(qtbot):
+    """Auto-fetch timer should stop when interval is zero."""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._repo_path = "/tmp/example.git"
+    window._auto_fetch_timer.start()
+    window._settings_mgr.auto_fetch_interval_seconds = 0
+    try:
+        window._configure_auto_fetch_timer()
+        assert not window._auto_fetch_timer.isActive()
+    finally:
+        window._repo_path = None
+        window._settings_mgr.auto_fetch_interval_seconds = 300

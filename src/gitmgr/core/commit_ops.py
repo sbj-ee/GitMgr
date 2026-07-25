@@ -315,6 +315,65 @@ class CommitEngine:
                 "git config user.email 'you@example.com'"
             )
 
+    @staticmethod
+    def _format_git_date(signature: pygit2.Signature) -> str:
+        """Format a pygit2 signature timestamp for GIT_*_DATE env vars."""
+        offset_min = signature.offset
+        sign = "+" if offset_min >= 0 else "-"
+        hours = abs(offset_min) // 60
+        mins = abs(offset_min) % 60
+        return f"{signature.time} {sign}{hours:02d}{mins:02d}"
+
+    def _create_signed_commit_via_git(
+        self,
+        ref: str | None,
+        author: pygit2.Signature,
+        committer: pygit2.Signature,
+        message: str,
+        tree_oid: pygit2.Oid,
+        parents: list[pygit2.Oid],
+        gpg_key_id: str,
+    ) -> pygit2.Oid:
+        """Create a GPG-signed commit using git commit-tree -S."""
+        import os
+        import subprocess
+
+        repo_path = self._repo.path if self._repo.is_bare else self._repo.workdir
+        cmd = ["git", "-C", repo_path, "commit-tree", str(tree_oid)]
+        for parent in parents:
+            cmd.extend(["-p", str(parent)])
+        if gpg_key_id:
+            cmd.append(f"-S{gpg_key_id}")
+        else:
+            cmd.append("-S")
+        cmd.extend(["-m", message])
+
+        env = os.environ.copy()
+        env["GIT_AUTHOR_NAME"] = author.name
+        env["GIT_AUTHOR_EMAIL"] = author.email
+        env["GIT_AUTHOR_DATE"] = self._format_git_date(author)
+        env["GIT_COMMITTER_NAME"] = committer.name
+        env["GIT_COMMITTER_EMAIL"] = committer.email
+        env["GIT_COMMITTER_DATE"] = self._format_git_date(committer)
+
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=env,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
+            raise CommitError(f"GPG signing failed: {detail}")
+
+        oid = pygit2.Oid(hex=result.stdout.strip())
+        if ref:
+            self._repo.references.create(ref, oid, force=True)
+
+        logger.debug("Created GPG-signed commit via git: {}", str(oid)[:8])
+        return oid
+
     def _create_signed_commit(
         self,
         ref: str | None,
@@ -325,7 +384,7 @@ class CommitEngine:
         parents: list[pygit2.Oid],
         gpg_key_id: str,
     ) -> pygit2.Oid:
-        """Create a GPG-signed commit using subprocess.
+        """Create a GPG-signed commit.
 
         Args:
             ref: Reference to update (e.g., "HEAD").
@@ -384,23 +443,13 @@ class CommitEngine:
                 return oid
 
             except AttributeError:
-                # Fall through to subprocess approach
+                # Fall through to git commit-tree approach
                 pass
 
-        # Fallback: use subprocess git commit -S
-        logger.warning(
-            "pygit2 does not support create_commit_with_signature, "
-            "falling back to subprocess"
+        logger.debug(
+            "Using git commit-tree for GPG signing "
+            "(create_commit_with_signature unavailable)"
         )
-
-        # Create the commit without signing first
-        oid = self._repo.create_commit(
-            ref, author, committer, message, tree_oid, parents
+        return self._create_signed_commit_via_git(
+            ref, author, committer, message, tree_oid, parents, gpg_key_id
         )
-
-        # Log that we can't sign with current pygit2 version
-        logger.warning(
-            "GPG signing requested but not supported by current pygit2 version"
-        )
-
-        return oid

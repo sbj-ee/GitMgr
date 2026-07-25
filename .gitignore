@@ -41,4 +41,5 @@ htmlcov/
 .secrets.baseline
 
 # PyInstaller
-*.spec
+/*.spec
+!packaging/*.spec

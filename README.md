@@ -68,13 +68,58 @@ A cross-platform Git repository manager for macOS and Linux, inspired by [Git To
 
 ## Installation
 
+### Quick install (recommended for development)
+
+From a clone of this repository:
+
 ```bash
-git clone <repo-url>
+git clone https://github.com/sbj-ee/GitMgr.git
+cd GitMgr
+./scripts/install.sh
+```
+
+That installs GitMgr into your user environment and adds a desktop launcher. Use `./scripts/install.sh --pipx` if you prefer an isolated `pipx` environment.
+
+Linux also needs Git and libgit2 available on the system:
+
+```bash
+# Debian/Ubuntu
+sudo apt install git libgit2-dev
+
+# Fedora
+sudo dnf install git libgit2-devel
+```
+
+### Standalone Linux bundle
+
+Download the `gitmgr-*-linux-*.tar.gz` asset from [GitHub Releases](https://github.com/sbj-ee/GitMgr/releases), then:
+
+```bash
+tar -xzf gitmgr-*-linux-*.tar.gz
+cd gitmgr-*-linux-*
+./install.sh
+gitmgr
+```
+
+The portable bundle includes its own Python runtime and does not require a separate virtual environment.
+
+### Manual developer setup
+
+```bash
+git clone https://github.com/sbj-ee/GitMgr.git
 cd GitMgr
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 ```
+
+### Build a release bundle locally
+
+```bash
+./scripts/build_linux.sh
+```
+
+This produces `dist/gitmgr-<version>-linux-<arch>.tar.gz`.
 
 ## Usage
 

@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgit2-dev git rsync
+
+      - name: Build standalone tarball
+        run: |
+          python3 -m venv .venv
+          source .venv/bin/activate
+          chmod +x scripts/build_linux.sh scripts/install.sh packaging/linux/install-portable.sh
+          ./scripts/build_linux.sh
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/gitmgr-*-linux-*.tar.gz
+          generate_release_notes: true

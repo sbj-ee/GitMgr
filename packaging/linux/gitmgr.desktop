@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GitMgr
+Comment=Git repository manager
+Exec=@BINDIR@/gitmgr
+Icon=gitmgr
+Terminal=false
+Categories=Development;RevisionControl;
+StartupWMClass=GitMgr

@@ -14,6 +14,14 @@ on:
   push:
     tags:
       - "v*"
+  # Build + smoke-test the bundle without publishing anything.
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "scripts/**"
+      - "pyproject.toml"
+  workflow_dispatch:
 
 # Least privilege: only the publish job writes (creates the release).
 permissions:
@@ -36,9 +44,13 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgit2-dev git rsync
+          # libgit2-dev/git/rsync: build. The rest: Qt's offscreen platform
+          # plugin needs them to start the frozen app in the smoke test.
+          sudo apt-get install -y libgit2-dev git rsync \
+            libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
 
       - name: CHANGELOG must have an entry for this tag
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           if ! grep -Fq "## ${version}" CHANGELOG.md; then
@@ -52,6 +64,13 @@ jobs:
           source .venv/bin/activate
           chmod +x scripts/build_linux.sh scripts/install.sh packaging/linux/install-portable.sh
           ./scripts/build_linux.sh
+
+      # `gitmgr --version` alone passed for broken bundles (v2.2.0 and v2.2.1
+      # crashed as soon as the GUI started), so exercise the real window.
+      - name: Smoke-test the frozen bundle
+        run: |
+          chmod +x scripts/smoke_bundle.sh
+          ./scripts/smoke_bundle.sh dist/gitmgr-*-linux-*.tar.gz
 
       - name: Bundle must include the update verifier (PyNaCl/libsodium)
         run: |
@@ -67,8 +86,11 @@ jobs:
           name: gitmgr-linux
           path: dist/gitmgr-*-linux-*.tar.gz
           if-no-files-found: error
+          retention-days: 3
 
   publish:
+    # Only tags publish; PR and manual runs stop after the smoke test.
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
     needs: [build-linux]
     runs-on: ubuntu-24.04
     # The signing secrets live in the "release" environment (Settings >

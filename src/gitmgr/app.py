@@ -109,9 +109,15 @@ def main():
     parser = argparse.ArgumentParser(description="GitMgr - Git Repository Manager")
     parser.add_argument("repo", nargs="?", default=None,
                         help="Path to Git repository to open")
+    parser.add_argument("--smoke-test", metavar="REPO", default=None,
+                        help=argparse.SUPPRESS)  # release-bundle self test
     parser.add_argument("--version", action="version",
                         version=f"{APP_NAME} {APP_VERSION}")
     args, qt_args = parser.parse_known_args()
+
+    if args.smoke_test:
+        from gitmgr.smoke import isolate_user_state
+        isolate_user_state()
 
     # Set macOS menu bar name (must be before QApplication)
     _set_macos_process_name(APP_NAME)
@@ -139,6 +145,11 @@ def main():
     apply_app_icon(app)
 
     mgr = GitMgrApp()
+
+    if args.smoke_test:
+        from gitmgr.smoke import run_smoke_test
+        sys.exit(run_smoke_test(app, mgr, args.smoke_test))
+
     window = mgr.create_window()
     window.show()
 

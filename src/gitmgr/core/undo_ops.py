@@ -14,6 +14,7 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import UndoError
+from gitmgr.core.pygit2_compat import REPOSITORY_STATE_NONE
 from gitmgr.core.snapshot_ops import SnapshotEngine
 
 
@@ -231,7 +232,7 @@ class UndoEngine:
             UndoKind.HEAD_HARD: pygit2.GIT_RESET_HARD,
         }[entry.kind]
         repo.reset(oid, reset_type)
-        if repo.state != pygit2.GIT_REPOSITORY_STATE_NONE:
+        if repo.state() != REPOSITORY_STATE_NONE:
             repo.state_cleanup()
 
     @staticmethod
@@ -277,7 +278,7 @@ class UndoEngine:
                     pygit2.Oid(hex=entry.head_oid),
                     pygit2.GIT_RESET_MIXED,
                 )
-        if repo.state != pygit2.GIT_REPOSITORY_STATE_NONE:
+        if repo.state() != REPOSITORY_STATE_NONE:
             repo.state_cleanup()
         try:
             engine.delete_snapshot(entry.snapshot_ref)

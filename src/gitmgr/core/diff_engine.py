@@ -232,7 +232,10 @@ class DiffEngine:
         oid = diff_file.id
         if oid is not None and not oid.raw == b"\0" * len(oid.raw):
             try:
-                return self._repo.odb.read_header(oid)[1]
+                odb = self._repo.odb
+                if hasattr(odb, "read_header"):  # pygit2 >= 1.19.2
+                    return odb.read_header(oid)[1]
+                return self._repo[oid].size  # older pygit2: loads the object
             except (KeyError, ValueError, pygit2.GitError):
                 pass
         workdir = self._repo.workdir

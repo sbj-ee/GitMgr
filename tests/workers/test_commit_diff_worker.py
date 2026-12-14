@@ -77,16 +77,68 @@ def window(qtbot, two_commits):
     return win
 
 
-def test_selection_shows_header_then_files(qtbot, window, two_commits):
+def test_selection_swaps_panel_once_diff_is_ready(qtbot, window, two_commits):
     repo_path, _a, b = two_commits
     window._on_commit_selected(_info(repo_path, b))
     detail = window._commit_detail
-    # Header is shown synchronously; files arrive from the worker.
+    # Nothing is blanked while the (fast) diff loads; the panel switches
+    # to the new commit, files and all, in one step.
+    assert detail.current_oid != b
+    assert not detail._stats_label.text().startswith("Loading")
+    qtbot.waitUntil(lambda: detail._file_model.rowCount() == 1, timeout=5000)
+    assert detail.current_oid == b
+    assert detail._diff_viewer._current_diff.new_path == "b.txt"
+    assert window._pending_commit_oid is None
+
+
+def test_slow_diff_shows_header_and_loading(qtbot, window, two_commits):
+    repo_path, _a, b = two_commits
+    window._on_commit_selected(_info(repo_path, b))
+    window._show_pending_commit_loading()  # as if the delay timer fired
+    detail = window._commit_detail
     assert detail.current_oid == b
     assert detail._stats_label.text().startswith("Loading")
     qtbot.waitUntil(lambda: detail._file_model.rowCount() == 1, timeout=5000)
     assert detail._diff_viewer._current_diff.new_path == "b.txt"
-    assert window._pending_commit_oid is None
+
+
+def test_revisited_commit_comes_from_cache(qtbot, window, two_commits, monkeypatch):
+    repo_path, a, b = two_commits
+    window._on_commit_selected(_info(repo_path, b))
+    qtbot.waitUntil(lambda: window._pending_commit_oid is None, timeout=5000)
+    window._on_commit_selected(_info(repo_path, a))
+    qtbot.waitUntil(lambda: window._pending_commit_oid is None, timeout=5000)
+
+    import gitmgr.views.main_window as mw
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError("cached commit should not start a worker")
+
+    monkeypatch.setattr(mw, "CommitDiffWorker", no_worker)
+    window._on_commit_selected(_info(repo_path, b))  # synchronous from cache
+    detail = window._commit_detail
+    assert detail.current_oid == b
+    assert detail._diff_viewer._current_diff.new_path == "b.txt"
+
+
+def test_cache_is_bounded(qtbot, window):
+    from gitmgr.constants import COMMIT_DIFF_CACHE_SIZE
+
+    for i in range(COMMIT_DIFF_CACHE_SIZE + 5):
+        window._pending_commit_oid = f"{i:040x}"
+        window._pending_commit = None
+        window._on_commit_diff_loaded({"oid": f"{i:040x}", "diffs": []})
+    assert len(window._commit_diff_cache) == COMMIT_DIFF_CACHE_SIZE
+
+
+def test_error_before_display_still_shows_commit(qtbot, window, two_commits):
+    repo_path, _a, b = two_commits
+    window._pending_commit_oid = b
+    window._pending_commit = _info(repo_path, b)
+    window._on_commit_diff_error(b, "boom", "Traceback")
+    detail = window._commit_detail
+    assert detail.current_oid == b
+    assert detail._stats_label.text().startswith("Could not load")
 
 
 def test_fast_reselection_ends_on_latest_commit(qtbot, window, two_commits):

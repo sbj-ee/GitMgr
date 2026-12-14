@@ -2,6 +2,7 @@
 
 import os
 import sys
+from collections import OrderedDict
 from typing import Optional
 
 import pygit2
@@ -33,6 +34,8 @@ from gitmgr.constants import (
     APP_NAME,
     APP_VERSION,
     CENTER_PANEL_MIN_WIDTH,
+    COMMIT_DIFF_CACHE_SIZE,
+    COMMIT_LOADING_DELAY_MS,
     COMMIT_PANEL_MAX_HEIGHT,
     RIGHT_PANEL_DEFAULT_WIDTH,
     RIGHT_PANEL_MIN_WIDTH,
@@ -108,6 +111,16 @@ class MainWindow(QMainWindow):
         # cancelled and their results ignored.
         self._commit_diff_worker: CommitDiffWorker | None = None
         self._pending_commit_oid: str | None = None
+        self._pending_commit: CommitInfo | None = None
+        # Recently viewed commit diffs, so revisiting a commit is instant.
+        # Keyed by (repo path, oid, ignore-whitespace, context lines).
+        self._commit_diff_cache: OrderedDict = OrderedDict()
+        # Shows "Loading changes…" only if a diff is slow, so quick ones
+        # replace the panel in one step instead of blanking it first.
+        self._commit_loading_timer = QTimer(self)
+        self._commit_loading_timer.setSingleShot(True)
+        self._commit_loading_timer.setInterval(COMMIT_LOADING_DELAY_MS)
+        self._commit_loading_timer.timeout.connect(self._show_pending_commit_loading)
         self._current_diff_file: Optional[str] = None
         self._current_diff_source: str = ""  # "unstaged"/"staged"/"commit:<oid>"
 
@@ -1698,28 +1711,43 @@ class MainWindow(QMainWindow):
         self._on_worker_error(message, traceback)
 
     @Slot(object)
+    def _commit_cache_key(self, oid: str) -> tuple:
+        return (self._repo_path, oid, self._diff_ignore_ws, self._diff_context_lines)
+
     def _on_commit_selected(self, commit: CommitInfo):
         """Show commit detail with file diffs in right panel."""
-        if (
-            self._right_stack.currentIndex() == 1
-            and self._commit_detail.current_oid == commit.oid
+        if self._right_stack.currentIndex() == 1 and (
+            self._pending_commit_oid == commit.oid
+            or (self._pending_commit_oid is None
+                and self._commit_detail.current_oid == commit.oid)
         ):
-            return  # Already showing it (e.g. click after a selection change)
+            return  # Already showing or loading it
         self._right_stack.setCurrentIndex(1)  # Show commit detail
 
         if self._commit_diff_worker is not None:
             self._commit_diff_worker.cancel()
             self._commit_diff_worker = None
+        self._commit_loading_timer.stop()
+        self._pending_commit_oid = None
+        self._pending_commit = None
 
         if not self._repo_path:
-            self._pending_commit_oid = None
             self._commit_detail.display_commit(commit, file_diffs=None)
             return
 
-        # Header and message appear immediately; files fill in when the
-        # background diff finishes.
-        self._commit_detail.display_commit(commit, loading=True)
+        key = self._commit_cache_key(commit.oid)
+        cached = self._commit_diff_cache.get(key)
+        if cached is not None:
+            self._commit_diff_cache.move_to_end(key)
+            self._commit_detail.display_commit(commit, file_diffs=cached)
+            return
+
+        # The previous commit stays on screen until this one's diff is ready,
+        # then the whole panel switches at once. If the diff is slow, the
+        # header and a loading notice appear after a short delay.
         self._pending_commit_oid = commit.oid
+        self._pending_commit = commit
+        self._commit_loading_timer.start()
 
         from PySide6.QtCore import QThreadPool
 
@@ -1735,22 +1763,44 @@ class MainWindow(QMainWindow):
         self._commit_diff_worker = worker
         QThreadPool.globalInstance().start(worker)
 
+    def _show_pending_commit_loading(self):
+        """The diff is taking a while: show the header and a loading notice."""
+        commit = self._pending_commit
+        if commit is not None and self._commit_detail.current_oid != commit.oid:
+            self._commit_detail.display_commit(commit, loading=True)
+
     @Slot(object)
     def _on_commit_diff_loaded(self, result: dict):
         """Show a commit's file diffs, unless the user has moved on."""
         oid = result.get("oid")
-        if oid != self._pending_commit_oid or self._commit_detail.current_oid != oid:
+        if oid != self._pending_commit_oid:
             return  # Stale: another commit was selected meanwhile
+        commit = self._pending_commit
+        diffs = result.get("diffs")
+        self._commit_loading_timer.stop()
         self._pending_commit_oid = None
+        self._pending_commit = None
         self._commit_diff_worker = None
-        self._commit_detail.set_file_diffs(result.get("diffs"))
+        if diffs is not None:
+            self._commit_diff_cache[self._commit_cache_key(oid)] = diffs
+            while len(self._commit_diff_cache) > COMMIT_DIFF_CACHE_SIZE:
+                self._commit_diff_cache.popitem(last=False)
+        if self._commit_detail.current_oid == oid or commit is None:
+            self._commit_detail.set_file_diffs(diffs)
+        else:
+            self._commit_detail.display_commit(commit, file_diffs=diffs)
 
     def _on_commit_diff_error(self, oid: str, message: str, traceback: str):
         """Report a failed commit diff and clear its loading state."""
         if oid != self._pending_commit_oid:
             return
+        commit = self._pending_commit
+        self._commit_loading_timer.stop()
         self._pending_commit_oid = None
+        self._pending_commit = None
         self._commit_diff_worker = None
+        if commit is not None and self._commit_detail.current_oid != oid:
+            self._commit_detail.display_commit(commit, loading=True)
         if self._commit_detail.current_oid == oid:
             self._commit_detail.show_load_error()
         self._on_worker_error(f"Could not load changes for {oid[:8]}: {message}", traceback)

@@ -70,3 +70,13 @@ def test_commit_view_diff_shows_text(qtbot):
     v.display_diff(d)
     texts = " ".join(lbl.text() for lbl in v.findChildren(QLabel))
     assert "new" in texts and "x_2" in texts
+
+
+def test_lexer_cache_key_is_file_type():
+    from gitmgr.syntax.code_highlighter import _get_block_lexer, _lexer_key
+
+    assert _lexer_key("a/b/c.py") == _lexer_key("z.py")
+    assert _lexer_key("Makefile") == "Makefile"
+    assert _lexer_key("tools/CMakeLists.txt") == "CMakeLists.txt"
+    assert _get_block_lexer("tools/CMakeLists.txt").name == "CMake"
+    assert _get_block_lexer("notes.txt").name != "CMake"

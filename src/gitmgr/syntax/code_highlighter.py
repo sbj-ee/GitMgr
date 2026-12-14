@@ -70,14 +70,57 @@ def syntax_highlight_line(
         return None
 
 
-@lru_cache(maxsize=256)
+def _lexer_key(filename: str) -> str:
+    """Cache key for lexer lookup: the file type, not the full path.
+
+    Pygments picks lexers by file-name pattern (``*.py``, ``Makefile``), so
+    files sharing an extension share a lexer. Keying by full path made every
+    new file pay a ~10 ms lookup plus lexer setup.
+    """
+    base = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    dot = base.rfind(".")
+    if dot <= 0 or _is_special_name(base):
+        return base  # e.g. Makefile, .bashrc, CMakeLists.txt
+    return "x" + base[dot:].lower()
+
+
+@lru_cache(maxsize=1)
+def _special_names() -> tuple[frozenset[str], tuple[str, ...]]:
+    """File-name patterns Pygments matches on more than the extension."""
+    if not HAS_PYGMENTS:
+        return frozenset(), ()
+    from pygments.lexers._mapping import LEXERS
+
+    exact, globs = set(), []
+    for _mod, _name, _aliases, patterns, _mimes in LEXERS.values():
+        for pat in patterns:
+            if not any(c in pat for c in "*?["):
+                exact.add(pat)
+            elif not (pat.startswith("*.") and not any(c in pat[2:] for c in "*?[")):
+                globs.append(pat)  # e.g. "*.spec.in", "Dockerfile.*"
+    return frozenset(exact), tuple(globs)
+
+
+@lru_cache(maxsize=1024)
+def _is_special_name(base: str) -> bool:
+    from fnmatch import fnmatch
+
+    exact, globs = _special_names()
+    return base in exact or any(fnmatch(base, g) for g in globs)
+
+
 def _get_block_lexer(filename: str):
     """Lexer for multi-line runs: keeps leading/trailing blank lines so
     the output splits back into exactly one entry per input line."""
+    return _block_lexer_for_key(_lexer_key(filename))
+
+
+@lru_cache(maxsize=256)
+def _block_lexer_for_key(key: str):
     if not HAS_PYGMENTS:
         return None
     try:
-        return get_lexer_for_filename(filename, stripnl=False, stripall=False)
+        return get_lexer_for_filename(key, stripnl=False, stripall=False)
     except ClassNotFound:
         return None
 

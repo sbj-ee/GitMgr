@@ -826,6 +826,11 @@ class MainWindow(QMainWindow):
 
         help_menu.addSeparator()
 
+        self._check_updates_action = QAction("Check for &Updates…", self)
+        self._check_updates_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+        self._check_updates_action.triggered.connect(self._on_check_for_updates)
+        help_menu.addAction(self._check_updates_action)
+
         about_action = QAction("&About GitMgr", self)
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
@@ -1086,6 +1091,11 @@ class MainWindow(QMainWindow):
             PaletteCommand(
                 "Preferences", "Open application preferences",
                 self._on_preferences, "Ctrl+,", category="Application",
+                requires_repo=False,
+            ),
+            PaletteCommand(
+                "Check for Updates", "Look for a newer GitMgr release",
+                self._on_check_for_updates, "", category="Application",
                 requires_repo=False,
             ),
             PaletteCommand(
@@ -4727,6 +4737,13 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logger.error("Git config lookup failed: {}", exc)
             QMessageBox.warning(self, "Git Config Error", str(exc))
+
+    @Slot()
+    def _on_check_for_updates(self):
+        """Help ▸ Check for Updates: ask GitHub for the latest release."""
+        from gitmgr.views.update_manager import get_update_manager
+
+        get_update_manager().check(self, manual=True)
 
     @Slot()
     def _on_about(self):

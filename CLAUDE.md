@@ -36,7 +36,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 python -m gitmgr              # Run the application
-pytest                         # Run all tests (229 tests)
+QT_QPA_PLATFORM=offscreen pytest  # Run all tests (GUI tests offscreen)
 pytest tests/core/ -v          # Run core layer tests only
 pytest tests/models/ -v        # Run model tests only
 ```
@@ -80,6 +80,10 @@ FileSystemWatcher -> debounce (300ms) -> StatusWorker (background) ->
 | `core/credentials.py` | SSH key discovery, credential callbacks, preferred key |
 | `core/datatypes.py` | Shared dataclasses (CommitInfo, DiffFileInfo, SSHKeyInfo, etc.) |
 | `core/exceptions.py` | Custom exceptions |
+| `core/update.py` | Updater: versions, release JSON, SHA256SUMS, check policy |
+| `core/minisign.py` | Minisign signature verification (PyNaCl/libsodium) |
+| `core/update_fetch.py` | Latest release + signed downloads via `gh api` or HTTPS |
+| `core/update_install.py` | Replace the Linux bundle in place |
 
 ## View Modules
 
@@ -107,6 +111,8 @@ FileSystemWatcher -> debounce (300ms) -> StatusWorker (background) ->
 | `views/credentials_dialog.py` | HTTPS credential management |
 | `views/credential_prompt.py` | Auth failure credential prompt |
 | `views/statusbar_progress.py` | Non-modal status bar progress |
+| `views/update_manager.py` | Help ▸ Check for Updates: check, dialog, install, restart |
+| `views/update_dialog.py` | "GitMgr X.Y.Z is available" dialog |
 
 ## Center Stack Pages
 

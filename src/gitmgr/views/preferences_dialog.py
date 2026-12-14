@@ -325,9 +325,22 @@ class _GeneralTab(QWidget):
         safety_form.addRow(QLabel(), self._confirm_check)
         layout.addWidget(safety_group)
 
+        # Updates
+        updates_group = QGroupBox("Updates")
+        updates_form = QFormLayout(updates_group)
+        self._update_check = QCheckBox("Check for updates automatically")
+        self._update_check.setToolTip(
+            "Once a day at startup, ask GitHub whether a newer GitMgr release "
+            "is out. Help ▸ Check for Updates checks right away."
+        )
+        self._update_check.setChecked(self._settings.check_updates_automatically)
+        self._update_check.toggled.connect(self._on_update_check_changed)
+        updates_form.addRow(QLabel(), self._update_check)
+        layout.addWidget(updates_group)
+
         layout.addStretch()
         _align_form_labels([form, tools_form, pull_form, commit_form,
-                            stale_form, safety_form])
+                            stale_form, safety_form, updates_form])
 
     def _make_tool_row(self, combo: QComboBox) -> QWidget:
         browse_btn = QPushButton("Browse\u2026")
@@ -439,6 +452,11 @@ class _GeneralTab(QWidget):
     @Slot(int)
     def _on_stale_changed(self, days: int):
         self._settings.stale_branch_threshold_days = days
+        self.setting_changed.emit()
+
+    @Slot(bool)
+    def _on_update_check_changed(self, enabled: bool):
+        self._settings.check_updates_automatically = enabled
         self.setting_changed.emit()
 
 

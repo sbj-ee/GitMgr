@@ -28,7 +28,7 @@ classifiers = [
 ]
 dependencies = [
     "PySide6>=6.6.0",
-    "pygit2>=1.14.0",
+    "pygit2>=1.16.0,<2",
     "loguru>=0.7.0",
     "platformdirs>=4.0.0",
     "Pygments>=2.15.0",

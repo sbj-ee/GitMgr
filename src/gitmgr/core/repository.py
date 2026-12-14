@@ -33,6 +33,7 @@ from gitmgr.core.exceptions import (
     RepositoryError,
     RepositoryNotFoundError,
 )
+from gitmgr.core.pygit2_compat import repository_state
 
 # Map pygit2 status flags to our FileStatus enum
 _PYGIT2_STATUS_MAP = {
@@ -52,18 +53,18 @@ _PYGIT2_STATUS_MAP = {
 
 # Map pygit2 repository state to our enum
 _PYGIT2_STATE_MAP = {
-    pygit2.GIT_REPOSITORY_STATE_NONE: RepositoryState.NORMAL,
-    pygit2.GIT_REPOSITORY_STATE_MERGE: RepositoryState.MERGE,
-    pygit2.GIT_REPOSITORY_STATE_REVERT: RepositoryState.REVERT,
-    pygit2.GIT_REPOSITORY_STATE_REVERT_SEQUENCE: RepositoryState.REVERT,
-    pygit2.GIT_REPOSITORY_STATE_CHERRYPICK: RepositoryState.CHERRYPICK,
-    pygit2.GIT_REPOSITORY_STATE_CHERRYPICK_SEQUENCE: RepositoryState.CHERRYPICK,
-    pygit2.GIT_REPOSITORY_STATE_BISECT: RepositoryState.BISECT,
-    pygit2.GIT_REPOSITORY_STATE_REBASE: RepositoryState.REBASE,
-    pygit2.GIT_REPOSITORY_STATE_REBASE_INTERACTIVE: RepositoryState.REBASE_INTERACTIVE,
-    pygit2.GIT_REPOSITORY_STATE_REBASE_MERGE: RepositoryState.REBASE_MERGE,
-    pygit2.GIT_REPOSITORY_STATE_APPLY_MAILBOX: RepositoryState.APPLY_MAILBOX,
-    pygit2.GIT_REPOSITORY_STATE_APPLY_MAILBOX_OR_REBASE: RepositoryState.APPLY_MAILBOX,
+    repository_state("NONE"): RepositoryState.NORMAL,
+    repository_state("MERGE"): RepositoryState.MERGE,
+    repository_state("REVERT"): RepositoryState.REVERT,
+    repository_state("REVERT_SEQUENCE"): RepositoryState.REVERT,
+    repository_state("CHERRYPICK"): RepositoryState.CHERRYPICK,
+    repository_state("CHERRYPICK_SEQUENCE"): RepositoryState.CHERRYPICK,
+    repository_state("BISECT"): RepositoryState.BISECT,
+    repository_state("REBASE"): RepositoryState.REBASE,
+    repository_state("REBASE_INTERACTIVE"): RepositoryState.REBASE_INTERACTIVE,
+    repository_state("REBASE_MERGE"): RepositoryState.REBASE_MERGE,
+    repository_state("APPLY_MAILBOX"): RepositoryState.APPLY_MAILBOX,
+    repository_state("APPLY_MAILBOX_OR_REBASE"): RepositoryState.APPLY_MAILBOX,
 }
 
 

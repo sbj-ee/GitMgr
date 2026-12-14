@@ -15,8 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from loguru import logger
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QThreadPool, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QThreadPool, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from shiboken6 import isValid
 
@@ -178,7 +177,9 @@ class UpdateManager(QObject):
         url = self._release.html_url
         if not upd.is_trusted_release_page_url(url):
             url = upd.RELEASES_PAGE_URL
-        QDesktopServices.openUrl(QUrl(url))
+        from gitmgr.core.subprocess_env import open_url
+
+        open_url(url)
 
     def _skip(self):
         self._settings.update_skipped_version = self._release.tag

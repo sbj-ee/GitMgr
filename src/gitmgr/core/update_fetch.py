@@ -104,7 +104,10 @@ class GhCliTransport:
         self._timeout = timeout
 
     def _env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        from gitmgr.core.subprocess_env import clean_env
+
+        # gh is an external program: don't hand it the bundle's library paths.
+        env = clean_env()
         env.update({"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1",
                     "NO_COLOR": "1", "GH_PAGER": "", "PAGER": "cat"})
         return env

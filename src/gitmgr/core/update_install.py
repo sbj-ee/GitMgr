@@ -174,17 +174,39 @@ def install_portable_bundle(package: Path, install_dir: Path) -> Path:
         if backup.exists() or backup.is_symlink():
             _remove(backup)
         os.rename(install_dir, backup)
+        _mark_swapping(install_dir)
         try:
             os.rename(root, install_dir)
         except OSError as exc:
             os.rename(backup, install_dir)
+            _clear_swapping(install_dir)
             raise InstallError(f"The new version could not be put in place ({exc}). "
                                "The current version was kept.") from exc
     except OSError as exc:
         raise InstallError(f"The update could not be installed ({exc}).") from exc
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+    _clear_swapping(install_dir)
     return install_dir / EXECUTABLE_NAME
+
+
+def swapping_marker(install_dir: Path) -> Path:
+    return install_dir.parent / f".{install_dir.name}.swapping"
+
+
+def _mark_swapping(install_dir: Path) -> None:
+    """Written between the two renames, so a crash there can be recognized."""
+    try:
+        swapping_marker(install_dir).write_text("")
+    except OSError:
+        pass
+
+
+def _clear_swapping(install_dir: Path) -> None:
+    try:
+        swapping_marker(install_dir).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _remove(path: Path) -> None:
@@ -194,8 +216,37 @@ def _remove(path: Path) -> None:
         path.unlink()
 
 
+def recover_interrupted_swap(install_dir: Path) -> bool:
+    """Put the old version back if GitMgr died between the two swap renames.
+
+    Only when the swap marker is there and the install dir is missing (or is
+    an empty directory something recreated): otherwise the backup is just
+    the copy kept by a successful update, which belongs to the version that
+    is running and must not replace it.
+    """
+    backup = previous_dir(install_dir)
+    marker = swapping_marker(install_dir)
+    if not marker.exists() or not looks_like_bundle(backup):
+        return False
+    try:
+        if install_dir.is_dir() and not install_dir.is_symlink():
+            if any(install_dir.iterdir()):
+                _clear_swapping(install_dir)
+                return False
+            install_dir.rmdir()
+        elif install_dir.exists() or install_dir.is_symlink():
+            return False
+        os.rename(backup, install_dir)
+    except OSError:
+        return False
+    _clear_swapping(install_dir)
+    return True
+
+
 def cleanup_previous_install(install_dir: Path) -> bool:
     """Delete the copy an earlier update kept (called on startup)."""
+    if recover_interrupted_swap(install_dir):
+        return True
     backup = previous_dir(install_dir)
     if not (backup.exists() or backup.is_symlink()):
         return False
@@ -211,13 +262,15 @@ def restart_environment(env: dict[str, str]) -> dict[str, str]:
 
     PyInstaller's bootloader marks its child processes and points
     LD_LIBRARY_PATH at the running bundle; the new copy has to start as a
-    fresh top-level program instead.
+    fresh top-level program instead. clean_env() (core/subprocess_env.py)
+    undoes everything the bundle changed (LD_LIBRARY_PATH and the other
+    *_ORIG variables, Qt/GLib/GTK paths inside the bundle, Qt platform and
+    style overrides); PYINSTALLER_RESET_ENVIRONMENT=1 then makes the new
+    bootloader treat itself as a top-level launch and rebuild its own.
+    Always cleaned as frozen: only the frozen bundle restarts itself.
     """
-    out = dict(env)
+    from gitmgr.core.subprocess_env import clean_env
+
+    out = clean_env(env, frozen=True)
     out["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-    orig = out.pop("LD_LIBRARY_PATH_ORIG", None)
-    if orig is not None:
-        out["LD_LIBRARY_PATH"] = orig
-    else:
-        out.pop("LD_LIBRARY_PATH", None)
     return out

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tarfile
 
 import pytest
@@ -190,10 +191,69 @@ def test_bundle_top_dir():
         ui.bundle_top_dir("gitmgr.zip")
 
 
-def test_restart_environment_resets_pyinstaller_state():
+def test_restart_environment_resets_pyinstaller_state(monkeypatch):
+    from gitmgr.core import subprocess_env
+
+    monkeypatch.setattr(subprocess_env, "_bundle_dirs", lambda: ["/opt/gitmgr"])
     env = ui.restart_environment({"LD_LIBRARY_PATH": "/opt/gitmgr/_internal",
                                   "LD_LIBRARY_PATH_ORIG": "/usr/local/lib", "HOME": "/h"})
     assert env == {"LD_LIBRARY_PATH": "/usr/local/lib", "HOME": "/h",
                    "PYINSTALLER_RESET_ENVIRONMENT": "1"}
     env = ui.restart_environment({"LD_LIBRARY_PATH": "/opt/gitmgr/_internal"})
     assert "LD_LIBRARY_PATH" not in env
+
+
+def test_restart_environment_drops_bundle_variables(monkeypatch):
+    from gitmgr.core import subprocess_env
+
+    monkeypatch.setattr(subprocess_env, "_bundle_dirs", lambda: ["/opt/gitmgr"])
+    env = ui.restart_environment({
+        "LD_LIBRARY_PATH": "/opt/gitmgr/_internal:/usr/lib",
+        "LD_LIBRARY_PATH_ORIG": "/usr/lib",
+        "QT_PLUGIN_PATH": "/opt/gitmgr/_internal/PySide6/Qt/plugins",
+        "QT_QPA_PLATFORM": "offscreen",
+        "HOME": "/h",
+    })
+    assert env["LD_LIBRARY_PATH"] == "/usr/lib"
+    assert "LD_LIBRARY_PATH_ORIG" not in env
+    assert "QT_PLUGIN_PATH" not in env
+    assert "QT_QPA_PLATFORM" not in env
+    assert env["HOME"] == "/h"
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+
+
+def test_interrupted_swap_is_recovered_on_startup(install_dir):
+    # Simulate a crash between the two renames.
+    backup = ui.previous_dir(install_dir)
+    os.rename(install_dir, backup)
+    ui.swapping_marker(install_dir).write_text("")
+    assert not install_dir.exists()
+    assert ui.cleanup_previous_install(install_dir)
+    assert "old" in (install_dir / "gitmgr").read_text()
+    assert not backup.exists()
+    assert not ui.swapping_marker(install_dir).exists()
+
+
+def test_interrupted_swap_with_recreated_empty_dir(install_dir):
+    backup = ui.previous_dir(install_dir)
+    os.rename(install_dir, backup)
+    ui.swapping_marker(install_dir).write_text("")
+    install_dir.mkdir()
+    assert ui.recover_interrupted_swap(install_dir)
+    assert "old" in (install_dir / "gitmgr").read_text()
+
+
+def test_kept_previous_copy_never_replaces_a_missing_install(install_dir, tmp_path):
+    # After a successful update the backup is the *older* version; if the
+    # user later removes the install, it must not be resurrected.
+    ui.install_portable_bundle(make_bundle(tmp_path, marker="new"), install_dir)
+    shutil.rmtree(install_dir)
+    assert not ui.recover_interrupted_swap(install_dir)
+    assert not install_dir.exists()
+
+
+def test_successful_install_leaves_no_swap_marker(install_dir, tmp_path):
+    ui.install_portable_bundle(make_bundle(tmp_path), install_dir)
+    assert not ui.swapping_marker(install_dir).exists()
+    assert not ui.recover_interrupted_swap(install_dir)
+    assert "new" in (install_dir / "gitmgr").read_text()

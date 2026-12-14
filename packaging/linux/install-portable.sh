@@ -25,6 +25,11 @@ for size in 16 24 32 48; do
     cp "$png" "${HICOLOR_DIR}/${size}x${size}/apps/gitmgr.png"
   fi
 done
+# Refresh the icon cache (if one exists or the tool is available) so the
+# desktop picks up a changed icon instead of a cached older one.
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t -q "$HICOLOR_DIR" >/dev/null 2>&1 || true
+fi
 
 sed "s|@BINDIR@|${BIN_DIR}|g" "${ROOT}/gitmgr.desktop" \
   > "${DESKTOP_DIR}/gitmgr.desktop"

@@ -54,7 +54,6 @@ class CommitPanel(QWidget):
         self._template_combo.setMaxVisibleItems(10)
         self._template_combo.activated.connect(self._on_template_selected)
         self._template_combo.hide()
-        layout.addWidget(self._template_combo)
 
         # Recent message history dropdown
         self._history_combo = QComboBox()
@@ -62,7 +61,15 @@ class CommitPanel(QWidget):
         self._history_combo.setMaxVisibleItems(10)
         self._history_combo.activated.connect(self._on_history_selected)
         self._history_combo.hide()
-        layout.addWidget(self._history_combo)
+
+        # Both pickers share one row, shown only when either has items.
+        self._picker_row = QWidget()
+        picker_layout = QHBoxLayout(self._picker_row)
+        picker_layout.setContentsMargins(0, 0, 0, 0)
+        picker_layout.addWidget(self._history_combo, stretch=1)
+        picker_layout.addWidget(self._template_combo, stretch=1)
+        self._picker_row.hide()
+        layout.addWidget(self._picker_row)
 
         self._message_edit = QPlainTextEdit()
         self._message_edit.setPlaceholderText(
@@ -70,7 +77,9 @@ class CommitPanel(QWidget):
             "First line is the subject (keep under 72 chars).\n"
             "Add a blank line then a longer description."
         )
-        self._message_edit.setMaximumHeight(96)
+        # About three lines at minimum, so the message is never crushed.
+        line = self._message_edit.fontMetrics().lineSpacing()
+        self._message_edit.setMinimumHeight(line * 3 + 12)
         self._message_edit.textChanged.connect(self._on_text_changed)
         layout.addWidget(self._message_edit)
 
@@ -126,6 +135,7 @@ class CommitPanel(QWidget):
             self._history_combo.addItem(first_line, userData=msg)
         self._history_combo.setCurrentIndex(-1)
         self._history_combo.setVisible(self._history_combo.count() > 0)
+        self._update_picker_row()
 
     def _save_message_to_history(self, message: str):
         """Save a commit message to the history list."""
@@ -257,6 +267,20 @@ class CommitPanel(QWidget):
             self._template_combo.addItem(tmpl.get("name", ""), userData=tmpl)
         self._template_combo.setCurrentIndex(-1)
         self._template_combo.setVisible(self._template_combo.count() > 0)
+        self._update_picker_row()
+
+    def preferred_height(self) -> int:
+        """Starting height below the file lists: everything the panel needs,
+        with room for about five lines of message."""
+        line = self._message_edit.fontMetrics().lineSpacing()
+        return self.minimumSizeHint().height() + line * 2
+
+    def _update_picker_row(self):
+        row = getattr(self, "_picker_row", None)
+        if row is not None:
+            row.setVisible(
+                self._history_combo.count() > 0 or self._template_combo.count() > 0
+            )
 
     @Slot(int)
     def _on_template_selected(self, index: int):

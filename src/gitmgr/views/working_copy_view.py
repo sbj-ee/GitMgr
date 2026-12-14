@@ -406,17 +406,63 @@ class WorkingCopyView(QWidget):
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([380, 220])
+        self._update_filter_visibility()
+
+    # Filter boxes appear only when a list is long enough to need one (or
+    # while a filter is active), leaving short lists their full height.
+    FILTER_MIN_FILES = 8
+
+    def _update_filter_visibility(self):
+        for flt, entries in (
+            (self._unstaged_filter, self._unstaged_entries),
+            (self._staged_filter, self._staged_entries),
+        ):
+            flt.setVisible(len(entries) > self.FILTER_MIN_FILES or bool(flt.text()))
 
     def attach_commit_panel(self, panel: QWidget):
-        """Place the commit panel below the file lists (working copy only)."""
+        """Place the commit panel below the file lists (working copy only).
+
+        The two share a vertical splitter: the panel starts at the height it
+        needs (no cap that crushes the message box), the user can drag the
+        divider, and extra window height goes to the file lists.
+        """
         layout = self.layout()
         if layout is None:
             return
-        panel.setSizePolicy(
-            QSizePolicy.Policy.Preferred,
-            QSizePolicy.Policy.Maximum,
-        )
-        layout.addWidget(panel, stretch=0)
+        index = layout.indexOf(self._content_stack)
+        layout.removeWidget(self._content_stack)
+        self._panel_splitter = QSplitter(Qt.Orientation.Vertical)
+        self._panel_splitter.setChildrenCollapsible(False)
+        self._panel_splitter.addWidget(self._content_stack)
+        self._panel_splitter.addWidget(panel)
+        self._panel_splitter.setStretchFactor(0, 1)
+        self._panel_splitter.setStretchFactor(1, 0)
+        layout.insertWidget(max(index, 0), self._panel_splitter, stretch=1)
+        self._commit_panel = panel
+        self._panel_sized = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._size_commit_panel()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._size_commit_panel()
+
+    def _size_commit_panel(self):
+        """Give the commit panel its natural height once, when first laid out."""
+        splitter = getattr(self, "_panel_splitter", None)
+        if splitter is None or self._panel_sized:
+            return
+        total = sum(splitter.sizes())
+        if total <= 0:
+            return
+        panel = self._commit_panel
+        wanted = (panel.preferred_height() if hasattr(panel, "preferred_height")
+                  else panel.sizeHint().height())
+        panel_h = min(wanted, total // 2)
+        splitter.setSizes([total - panel_h, panel_h])
+        self._panel_sized = True
 
     # ── Refresh / Data ───────────────────────────────────────────────
 
@@ -428,6 +474,7 @@ class WorkingCopyView(QWidget):
         self._staged_model.refresh(staged)
         self._unstaged_label.setText(f"Unstaged Changes ({len(unstaged)})")
         self._staged_label.setText(f"Staged Changes ({len(staged)})")
+        self._update_filter_visibility()
         if self._tree_mode:
             self._rebuild_tree(
                 self._unstaged_tree, unstaged,

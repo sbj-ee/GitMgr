@@ -155,3 +155,19 @@ def test_main_window_worker_error_uses_indicator(qtbot):
     window._on_worker_error("status refresh failed", "tb")
     assert window._error_indicator.errors[-1].message == "status refresh failed"
     assert window._error_indicator.errors[-1].details == "tb"
+
+
+# ── Menu bar ─────────────────────────────────────────────────────────
+
+
+def test_menu_bar_is_in_window_outside_macos(qtbot, monkeypatch):
+    import sys
+
+    from gitmgr.views.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    expected_native = sys.platform == "darwin"
+    assert window.menuBar().isNativeMenuBar() is expected_native
+    titles = [a.text().replace("&", "") for a in window.menuBar().actions()]
+    assert titles[:3] == ["File", "Repository", "Branch"]

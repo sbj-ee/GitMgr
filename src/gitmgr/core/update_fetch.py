@@ -198,9 +198,9 @@ class HttpsTransport:
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise UpdateError(
-                    "GitHub didn't show GitMgr's releases to an anonymous request. "
-                    "The repository is private: install the GitHub CLI (gh) and run "
-                    "\"gh auth login\" so GitMgr can check for updates."
+                    "GitHub couldn't find GitMgr's latest release. "
+                    "The repository may have moved or been renamed, "
+                    "or it may have no published releases."
                 ) from exc
             if exc.code in (403, 429) and exc.headers.get("X-RateLimit-Remaining") == "0":
                 raise UpdateError(

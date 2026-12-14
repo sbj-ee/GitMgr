@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from gitmgr.core import subprocess_env
+from gitmgr.core.external_launch import LaunchedTool, launch
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -213,14 +215,14 @@ def launch_diff_tool(
     old_label: str = "old",
     new_label: str = "new",
     file_name: str | None = None,
-) -> subprocess.Popen:
+) -> LaunchedTool:
     """Write temp files and launch an external diff tool.
 
     The two versions go in separate temp folders under the same file name
     (so tools pick the right syntax highlighting); labels may contain
     paths and are shown by tools that support them.
 
-    Returns the Popen handle. Caller should monitor or wait on it.
+    Returns the launched tool (process + captured stderr).
     Temp files are left for the tool to read (cleaned up on app exit).
     """
     tool_path = resolve_tool_path(tool)
@@ -245,8 +247,10 @@ def launch_diff_tool(
         f.write(new_content)
 
     try:
-        proc = subprocess.Popen(
-            _diff_command(tool_path, old_file, new_file, old_label, new_label)
+        proc = launch(
+            _diff_command(tool_path, old_file, new_file, old_label, new_label),
+            f"Diff tool '{tool}'",
+            start_new_session=True,
         )
         logger.info("Launched diff tool: {} ({} vs {})", tool, old_label, new_label)
         return proc
@@ -260,11 +264,11 @@ def launch_merge_tool(
     ours_content: bytes,
     theirs_content: bytes,
     output_path: str,
-) -> subprocess.Popen:
+) -> LaunchedTool:
     """Write temp files and launch an external merge tool.
 
     The merge tool writes its result to output_path.
-    Returns the Popen handle.
+    Returns the launched tool (process + captured stderr).
     """
     tool_path = resolve_tool_path(tool)
     if not tool_path:
@@ -284,8 +288,10 @@ def launch_merge_tool(
         f.write(theirs_content)
 
     try:
-        proc = subprocess.Popen(
-            [tool_path, ours_file, base_file, theirs_file, output_path]
+        proc = launch(
+            [tool_path, ours_file, base_file, theirs_file, output_path],
+            f"Merge tool '{tool}'",
+            start_new_session=True,
         )
         logger.info("Launched merge tool: {}", tool)
         return proc

@@ -66,7 +66,7 @@ def _result(returncode: int, stdout: str = "", stderr: str = ""):
     return result
 
 
-@patch("gitmgr.core.git_config_ops.subprocess.run", side_effect=_run_side_effect)
+@patch("gitmgr.core.git_config_ops.subprocess_env.run", side_effect=_run_side_effect)
 def test_collect_git_config_info_global(mock_run):
     info = collect_git_config_info()
 
@@ -79,7 +79,7 @@ def test_collect_git_config_info_global(mock_run):
     assert len(info.all_entries) == 2
 
 
-@patch("gitmgr.core.git_config_ops.subprocess.run", side_effect=_run_side_effect)
+@patch("gitmgr.core.git_config_ops.subprocess_env.run", side_effect=_run_side_effect)
 def test_collect_git_config_info_with_repo(mock_run):
     info = collect_git_config_info("/repo")
 
@@ -91,7 +91,7 @@ def test_collect_git_config_info_with_repo(mock_run):
 
 
 @patch(
-    "gitmgr.core.git_config_ops.subprocess.run",
+    "gitmgr.core.git_config_ops.subprocess_env.run",
     side_effect=FileNotFoundError("git"),
 )
 def test_collect_git_config_info_git_missing(mock_run):

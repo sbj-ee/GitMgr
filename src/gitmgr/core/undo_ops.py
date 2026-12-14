@@ -7,6 +7,7 @@ restores it on demand (typically bound to Ctrl+Z).
 from __future__ import annotations
 
 import subprocess
+from gitmgr.core import subprocess_env
 from dataclasses import dataclass
 from enum import Enum
 
@@ -260,7 +261,7 @@ class UndoEngine:
             entry.stash_message,
             entry.stash_commit_oid,
         ]
-        result = subprocess.run(
+        result = subprocess_env.run(
             cmd, capture_output=True, text=True, timeout=30
         )
         if result.returncode != 0:

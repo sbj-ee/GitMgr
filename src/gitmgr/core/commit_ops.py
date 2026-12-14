@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from gitmgr.core import subprocess_env
+
 import threading
 
 import pygit2
@@ -356,7 +358,7 @@ class CommitEngine:
         env["GIT_COMMITTER_EMAIL"] = committer.email
         env["GIT_COMMITTER_DATE"] = self._format_git_date(committer)
 
-        result = subprocess.run(
+        result = subprocess_env.run(
             cmd,
             capture_output=True,
             text=True,
@@ -416,7 +418,7 @@ class CommitEngine:
                 if gpg_key_id:
                     cmd.extend(["--local-user", gpg_key_id])
 
-                result = subprocess.run(
+                result = subprocess_env.run(
                     cmd,
                     input=buf.encode("utf-8") if isinstance(buf, str) else buf,
                     capture_output=True,

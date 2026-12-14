@@ -11,7 +11,7 @@ from gitmgr.core.worktree_ops import WorktreeEngine
 class TestWorktreeEngine:
     """Tests for worktree operations via subprocess."""
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_list_worktrees(self, mock_run):
         """Test parsing of worktree list output."""
         # Mock git worktree list --porcelain output
@@ -44,7 +44,7 @@ branch refs/heads/feature
         assert worktrees[1].path == "/path/to/feature"
         assert worktrees[1].branch == "feature"
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_add_worktree(self, mock_run):
         """Test adding a worktree."""
         # Mock successful add
@@ -79,7 +79,7 @@ branch refs/heads/feature
         assert worktree.path == "/new/worktree"
         assert worktree.branch == "feature"
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_add_worktree_create_branch(self, mock_run):
         """Test adding a worktree with branch creation."""
         # Mock successful add
@@ -102,7 +102,7 @@ branch refs/heads/feature
         assert "-b" in cmd
         assert "new-branch" in cmd
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_remove_worktree(self, mock_run):
         """Test removing a worktree."""
         # Mock successful remove
@@ -122,7 +122,7 @@ branch refs/heads/feature
         assert "remove" in cmd
         assert "/old/worktree" in cmd
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_remove_worktree_force(self, mock_run):
         """Test force removing a worktree."""
         mock_result = MagicMock()
@@ -137,7 +137,7 @@ branch refs/heads/feature
         cmd = call_args[0][0]
         assert "--force" in cmd
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_git_not_found(self, mock_run):
         """Test error when git is not in PATH."""
         mock_run.side_effect = FileNotFoundError()
@@ -147,7 +147,7 @@ branch refs/heads/feature
         with pytest.raises(WorktreeError, match="git not found"):
             engine.list_worktrees()
 
-    @patch("gitmgr.core.worktree_ops.subprocess.run")
+    @patch("gitmgr.core.worktree_ops.subprocess_env.run")
     def test_list_worktrees_failure(self, mock_run):
         """Test error handling for failed list command."""
         mock_result = MagicMock()

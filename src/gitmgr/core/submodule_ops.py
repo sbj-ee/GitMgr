@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from gitmgr.core import subprocess_env
 import threading
 
 import pygit2
@@ -88,7 +89,7 @@ class SubmoduleEngine:
         if force:
             cmd.append("-f")
         cmd.append(name)
-        result = subprocess.run(
+        result = subprocess_env.run(
             cmd, cwd=self._repo.workdir,
             capture_output=True, text=True, timeout=60,
         )
@@ -116,7 +117,7 @@ class SubmoduleEngine:
                 cmd.append("--init")
             cmd.append("--recursive")
             cmd.append(name)
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd, cwd=self._repo.workdir,
                 capture_output=True, text=True, timeout=120,
             )

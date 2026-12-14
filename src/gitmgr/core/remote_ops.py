@@ -5,6 +5,8 @@ All operations accept optional progress callbacks for UI integration.
 
 from __future__ import annotations
 
+from gitmgr.core import subprocess_env
+
 import threading
 from typing import Callable, Optional
 
@@ -527,7 +529,7 @@ class RemoteEngine:
         """Delete a branch from the remote."""
         import subprocess
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "push", remote_name, "--delete", branch_name],
                 cwd=self._repo.workdir,
                 capture_output=True,
@@ -546,7 +548,7 @@ class RemoteEngine:
         """Prune stale remote-tracking branches."""
         import subprocess
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "remote", "prune", remote_name],
                 cwd=self._repo.workdir,
                 capture_output=True,

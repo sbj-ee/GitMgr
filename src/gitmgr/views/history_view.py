@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import CommitInfo, RefLabel
+from gitmgr.core import subprocess_env
 from gitmgr.core.graph_builder import GraphBuilder
 from gitmgr.core.remote_url_parser import WebRepoInfo, commit_url, hosting_label
 from gitmgr.delegates.graph_delegate import GraphDelegate
@@ -400,14 +401,13 @@ class HistoryView(QWidget):
         # Open on GitHub/GitLab/Bitbucket
         if self._web_repo_info:
             from PySide6.QtCore import QUrl
-            from PySide6.QtGui import QDesktopServices
 
             label = hosting_label(self._web_repo_info.host)
             menu.addSeparator()
             web_action = menu.addAction(f"Open on {label}")
             url = commit_url(self._web_repo_info.base_url, commit.oid)
             web_action.triggered.connect(
-                lambda: QDesktopServices.openUrl(QUrl(url))
+                lambda: subprocess_env.open_url(url)
             )
 
         menu.exec(self._table.mapToGlobal(pos))

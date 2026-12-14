@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from gitmgr.core import subprocess_env
 from pathlib import Path
 
 from gitmgr.core.datatypes import GitConfigEntry, GitConfigInfo
@@ -44,7 +45,7 @@ def collect_git_config_info(repo_path: str | None = None) -> GitConfigInfo:
 
 def _run_git(args: list[str], *, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(
+        return subprocess_env.run(
             ["git", *args],
             cwd=cwd,
             capture_output=True,

@@ -109,15 +109,30 @@ def main():
     parser = argparse.ArgumentParser(description="GitMgr - Git Repository Manager")
     parser.add_argument("repo", nargs="?", default=None,
                         help="Path to Git repository to open")
+    parser.add_argument("--smoke-external-diff", metavar="REPO", default=None,
+                        help=argparse.SUPPRESS)  # verification of External Diff
     parser.add_argument("--smoke-test", metavar="REPO", default=None,
                         help=argparse.SUPPRESS)  # release-bundle self test
     parser.add_argument("--version", action="version",
                         version=f"{APP_NAME} {APP_VERSION}")
     args, qt_args = parser.parse_known_args()
 
-    if args.smoke_test:
+    if args.smoke_test or args.smoke_external_diff:
+        # Keep the caller's config dir so --smoke-external-diff can read the
+        # diff tool from the isolated settings the caller prepared.
+        import os as _os
+        caller_config = _os.environ.get("XDG_CONFIG_HOME")
         from gitmgr.smoke import isolate_user_state
         isolate_user_state()
+        if args.smoke_external_diff and caller_config:
+            import shutil
+            src_cfg = _os.path.join(caller_config, "GitMgr")
+            if _os.path.isdir(src_cfg):
+                shutil.copytree(
+                    src_cfg,
+                    _os.path.join(_os.environ["XDG_CONFIG_HOME"], "GitMgr"),
+                    dirs_exist_ok=True,
+                )
 
     # Set macOS menu bar name (must be before QApplication)
     _set_macos_process_name(APP_NAME)
@@ -149,6 +164,10 @@ def main():
     if args.smoke_test:
         from gitmgr.smoke import run_smoke_test
         sys.exit(run_smoke_test(app, mgr, args.smoke_test))
+
+    if args.smoke_external_diff:
+        from gitmgr.smoke_external import run_smoke_external_diff
+        sys.exit(run_smoke_external_diff(app, mgr, args.smoke_external_diff))
 
     window = mgr.create_window()
     window.show()

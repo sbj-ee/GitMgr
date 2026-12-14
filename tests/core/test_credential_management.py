@@ -14,7 +14,7 @@ from gitmgr.core.credentials import (
 
 class TestGitCredentialApprove:
     def test_approve_success(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0)
             result = git_credential_approve("github.com", "user", "token123")
             assert result is True
@@ -26,19 +26,19 @@ class TestGitCredentialApprove:
             assert "host=github.com" in call_args[1]["input"]
 
     def test_approve_failure(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1)
             result = git_credential_approve("github.com", "user", "token123")
             assert result is False
 
     def test_approve_timeout(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.side_effect = subprocess.TimeoutExpired(cmd="git", timeout=10)
             result = git_credential_approve("github.com", "user", "token123")
             assert result is False
 
     def test_approve_git_not_found(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.side_effect = FileNotFoundError()
             result = git_credential_approve("github.com", "user", "token123")
             assert result is False
@@ -46,7 +46,7 @@ class TestGitCredentialApprove:
 
 class TestGitCredentialReject:
     def test_reject_success(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=0)
             result = git_credential_reject("github.com", "user", "token123")
             assert result is True
@@ -54,7 +54,7 @@ class TestGitCredentialReject:
             assert call_args[0][0] == ["git", "credential", "reject"]
 
     def test_reject_failure(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value = MagicMock(returncode=1)
             result = git_credential_reject("github.com", "user", "token123")
             assert result is False

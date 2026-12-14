@@ -139,6 +139,11 @@ class HistoryView(QWidget):
         self._table.setItemDelegateForColumn(COL_GRAPH, self._graph_delegate)
 
         self._table.clicked.connect(self._on_row_clicked)
+        # Keyboard navigation (and programmatic selection) changes the
+        # selection without a click; follow it too.
+        self._table.selectionModel().selectionChanged.connect(
+            self._on_selection_changed
+        )
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
         layout.addWidget(self._table)
@@ -284,6 +289,13 @@ class HistoryView(QWidget):
         self.filter_cleared.emit()
 
     @Slot()
+    def _on_selection_changed(self, *_):
+        selected = self._table.selectionModel().selectedRows()
+        if len(selected) == 1:
+            commit = self._model.commit_at(selected[0].row())
+            if commit:
+                self.commit_selected.emit(commit)
+
     def _on_row_clicked(self, index):
         selected = self._table.selectionModel().selectedRows()
         if len(selected) == 1:

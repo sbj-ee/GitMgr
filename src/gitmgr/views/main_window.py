@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
 
 from gitmgr.constants import (
     APP_DISPLAY_NAME,
+    APP_NAME,
+    APP_VERSION,
     CENTER_PANEL_MIN_WIDTH,
     COMMIT_PANEL_MAX_HEIGHT,
     RIGHT_PANEL_DEFAULT_WIDTH,
@@ -132,8 +134,12 @@ class MainWindow(QMainWindow):
         self._restore_geometry()
         self._sync_theme_menu()
 
-        # Show welcome screen at startup
+        # Show welcome screen at startup (and hide the right-hand panel,
+        # which the welcome page does not use)
         self._center_stack.setCurrentWidget(self._welcome_view)
+        self._apply_layout_for_center_page(
+            self._center_stack.indexOf(self._welcome_view)
+        )
 
         # Restore saved tabs from previous session
         self._restore_tabs()
@@ -451,7 +457,9 @@ class MainWindow(QMainWindow):
         self._main_splitter.setCollapsible(1, False)
         self._main_splitter.setCollapsible(2, True)
 
-        self._saved_right_width = RIGHT_PANEL_DEFAULT_WIDTH
+        # Width to restore when the right panel reappears; None until the
+        # user has seen it at a real size (pre-show sizes are placeholders).
+        self._saved_right_width: int | None = None
         self._main_splitter.setSizes([
             SIDEBAR_DEFAULT_WIDTH,
             480,
@@ -503,12 +511,16 @@ class MainWindow(QMainWindow):
     def _apply_layout_for_center_page(self, page_index: int):
         """Rebalance columns so each view gets appropriate space."""
         show_right = page_index in self._pages_with_right_panel()
+        if page_index == self._center_stack.indexOf(self._history_view):
+            self._diff_viewer.set_placeholder("Select a commit to see its details")
+        else:
+            self._diff_viewer.set_placeholder("Select a file to see its changes")
         main_sizes = self._main_splitter.sizes()
         if len(main_sizes) < 3:
             main_sizes = [
                 SIDEBAR_DEFAULT_WIDTH,
                 480,
-                self._saved_right_width,
+                self._saved_right_width or RIGHT_PANEL_DEFAULT_WIDTH,
             ]
 
         sidebar_w = max(main_sizes[0], SIDEBAR_MIN_WIDTH)
@@ -518,12 +530,16 @@ class MainWindow(QMainWindow):
         if show_right:
             self._right_stack.show()
             if right_w <= 0:
-                right_w = max(self._saved_right_width, RIGHT_PANEL_MIN_WIDTH)
-                center_w = max(CENTER_PANEL_MIN_WIDTH, center_w - right_w // 3)
+                if self._saved_right_width is None:
+                    # First appearance: split the space instead of a sliver.
+                    right_w = max(RIGHT_PANEL_DEFAULT_WIDTH, int(center_w * 0.45))
+                else:
+                    right_w = max(self._saved_right_width, RIGHT_PANEL_MIN_WIDTH)
+                center_w = max(CENTER_PANEL_MIN_WIDTH, center_w - right_w)
             self._main_splitter.setSizes([sidebar_w, center_w, right_w])
             return
 
-        if right_w > 0:
+        if right_w > 0 and self.isVisible():
             self._saved_right_width = right_w
         self._right_stack.hide()
         self._main_splitter.setSizes([
@@ -1669,6 +1685,11 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _on_commit_selected(self, commit: CommitInfo):
         """Show commit detail with file diffs in right panel."""
+        if (
+            self._right_stack.currentIndex() == 1
+            and self._commit_detail.current_oid == commit.oid
+        ):
+            return  # Already showing it (e.g. click after a selection change)
         self._right_stack.setCurrentIndex(1)  # Show commit detail
         file_diffs = None
         if self._repo_path:
@@ -4595,8 +4616,8 @@ class MainWindow(QMainWindow):
         """Show about dialog."""
         QMessageBox.about(
             self,
-            f"About {APP_DISPLAY_NAME}",
-            f"{APP_DISPLAY_NAME}\n\n"
+            f"About {APP_NAME}",
+            f"{APP_NAME} {APP_VERSION}\n\n"
             "A cross-platform Git repository manager\n"
             "inspired by Git Tower.\n\n"
             "Built with PySide6 and pygit2.",

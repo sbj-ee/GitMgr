@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitmgr.constants import APP_DISPLAY_NAME
+from gitmgr.constants import APP_BUILD, APP_NAME, APP_RELEASE, APP_VERSION
 from gitmgr.utils.icons import app_icon, ui_icon
 from gitmgr.utils.settings import SettingsManager
 
@@ -54,8 +54,8 @@ class WelcomeView(QWidget):
                 logo.setPixmap(pixmap)
         layout.addWidget(logo)
 
-        # Title
-        title = QLabel(APP_DISPLAY_NAME)
+        # Title: the product name only; the version goes in a quiet line below.
+        title = QLabel(APP_NAME)
         title_font = QFont()
         title_font.setPointSize(28)
         title_font.setBold(True)
@@ -71,6 +71,24 @@ class WelcomeView(QWidget):
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         subtitle.setStyleSheet("color: #6a737d;")
         layout.addWidget(subtitle)
+
+        version_text = f"Version {APP_RELEASE}"
+        if APP_BUILD:
+            version_text += " \u00b7 development build"
+        self._version_label = QLabel(version_text)
+        self._version_label.setObjectName("welcomeVersionLabel")
+        version_font = QFont()
+        version_font.setPointSize(10)
+        self._version_label.setFont(version_font)
+        self._version_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._version_label.setStyleSheet("color: #8b949e;")
+        self._version_label.setToolTip(
+            f"{APP_NAME} {APP_VERSION}" + (f"\n{APP_BUILD}" if APP_BUILD else "")
+        )
+        self._version_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        layout.addWidget(self._version_label)
 
         layout.addSpacing(24)
 

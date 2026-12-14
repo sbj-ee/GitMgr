@@ -170,6 +170,10 @@ class CommitDetailView(QWidget):
         self._file_list.setModel(self._file_model)
         self._file_list.setItemDelegate(self._file_stats_delegate)
         self._file_list.clicked.connect(self._on_file_clicked)
+        # Arrow keys in the file list show that file's diff as well.
+        self._file_list.selectionModel().currentChanged.connect(
+            lambda current, _prev: self._on_file_clicked(current)
+        )
         splitter.addWidget(self._file_list)
 
         # Bottom: embedded diff viewer (read-only, no stage/unstage)
@@ -256,10 +260,25 @@ class CommitDetailView(QWidget):
                 parts.append(f"-{total_dels}")
             self._stats_label.setText("  ".join(parts))
             self._stats_label.setVisible(True)
+
+            # Show the first file's diff right away instead of an empty pane.
+            first = self._file_model.index(0, 0)
+            if first.isValid():
+                sel = self._file_list.selectionModel()
+                sel.blockSignals(True)  # render once, below
+                self._file_list.setCurrentIndex(first)
+                sel.blockSignals(False)
+                self._file_list.viewport().update()
+                self._on_file_clicked(first)
         else:
             self._file_stats_delegate.set_stats({})
             self._file_model.refresh([])
             self._stats_label.setVisible(False)
+
+    @property
+    def current_oid(self) -> str:
+        """OID of the commit being shown, or "" when empty."""
+        return self._current_oid
 
     def _copy_sha(self):
         if self._current_oid:

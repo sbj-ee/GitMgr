@@ -706,7 +706,9 @@ class DiffViewer(QWidget):
         self._split_mode: bool = False
         self._selected_hunks: set[int] = set()
         self._word_wrap: bool = False
+        self._placeholder = "Select a file to see its changes"
         self._setup_ui()
+        self._show_placeholder()
 
     def set_read_only(self, read_only: bool):
         """Set read-only mode (hides stage/unstage buttons on hunks)."""
@@ -1054,7 +1056,23 @@ class DiffViewer(QWidget):
         self._selected_hunks.clear()
         self._update_batch_buttons()
         self._clear_hunks()
-        self._message_label.hide()
+        self._show_placeholder()
+
+    def set_placeholder(self, text: str):
+        """Set the hint shown while no diff is displayed."""
+        self._placeholder = text
+        if self._current_diff is None:
+            self._show_placeholder()
+
+    def placeholder_text(self) -> str:
+        """The hint shown while no diff is displayed."""
+        return self._placeholder
+
+    def _show_placeholder(self):
+        """Show the empty-state hint instead of a blank pane."""
+        self._show_message(self._placeholder)
+        self._message_label.setProperty("placeholder", True)
+        self._message_label.setStyleSheet("color: #8b949e; font-style: italic;")
 
     # ── Batch hunk selection ──────────────────────────────────────────
 
@@ -1105,6 +1123,8 @@ class DiffViewer(QWidget):
     def _show_message(self, text: str):
         """Show a message instead of hunks."""
         self._scroll.hide()
+        self._message_label.setProperty("placeholder", False)
+        self._message_label.setStyleSheet("")
         self._message_label.setText(text)
         self._message_label.show()
         self._update_nav_state()

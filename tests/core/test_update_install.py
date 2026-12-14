@@ -188,3 +188,12 @@ def test_bundle_top_dir():
     assert ui.bundle_top_dir("gitmgr-2.3.0-linux-x86_64.tar.gz") == "gitmgr-2.3.0-linux-x86_64"
     with pytest.raises(ui.InstallError):
         ui.bundle_top_dir("gitmgr.zip")
+
+
+def test_restart_environment_resets_pyinstaller_state():
+    env = ui.restart_environment({"LD_LIBRARY_PATH": "/opt/gitmgr/_internal",
+                                  "LD_LIBRARY_PATH_ORIG": "/usr/local/lib", "HOME": "/h"})
+    assert env == {"LD_LIBRARY_PATH": "/usr/local/lib", "HOME": "/h",
+                   "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    env = ui.restart_environment({"LD_LIBRARY_PATH": "/opt/gitmgr/_internal"})
+    assert "LD_LIBRARY_PATH" not in env

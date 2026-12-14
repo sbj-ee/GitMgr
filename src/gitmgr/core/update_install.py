@@ -204,3 +204,20 @@ def cleanup_previous_install(install_dir: Path) -> bool:
     except OSError:
         return False
     return True
+
+
+def restart_environment(env: dict[str, str]) -> dict[str, str]:
+    """Environment for starting the new bundle from the running one.
+
+    PyInstaller's bootloader marks its child processes and points
+    LD_LIBRARY_PATH at the running bundle; the new copy has to start as a
+    fresh top-level program instead.
+    """
+    out = dict(env)
+    out["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    orig = out.pop("LD_LIBRARY_PATH_ORIG", None)
+    if orig is not None:
+        out["LD_LIBRARY_PATH"] = orig
+    else:
+        out.pop("LD_LIBRARY_PATH", None)
+    return out

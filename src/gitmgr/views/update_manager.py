@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from loguru import logger
-from PySide6.QtCore import QObject, QProcess, QThreadPool, QTimer, QUrl
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
@@ -236,7 +236,14 @@ class UpdateManager(QObject):
         return True
 
     def _launch(self, exe: Path) -> bool:
-        ok = QProcess.startDetached(str(exe), [])
+        proc = QProcess()
+        proc.setProgram(str(exe))
+        proc.setArguments([])
+        env = QProcessEnvironment()
+        for key, value in update_install.restart_environment(dict(os.environ)).items():
+            env.insert(key, value)
+        proc.setProcessEnvironment(env)
+        ok = proc.startDetached()
         return bool(ok[0] if isinstance(ok, tuple) else ok)
 
 

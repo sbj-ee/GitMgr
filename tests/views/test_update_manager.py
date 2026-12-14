@@ -238,3 +238,18 @@ def test_preferences_has_automatic_update_checkbox(qtbot):
     box.setChecked(not before)
     assert d._general_tab._settings.check_updates_automatically is (not before)
     box.setChecked(before)
+
+
+def test_launch_starts_a_detached_process(tmp_path):
+    marker = tmp_path / "started"
+    exe = tmp_path / "gitmgr"
+    exe.write_text(f"#!/bin/sh\necho \"$PYINSTALLER_RESET_ENVIRONMENT\" > {marker}\n")
+    exe.chmod(0o755)
+    m = _manager(FakeTransport({}, release=release_json()))
+    assert m._launch(exe)
+    import time
+    for _ in range(50):
+        if marker.exists() and marker.read_text().strip():
+            break
+        time.sleep(0.1)
+    assert marker.read_text().strip() == "1"

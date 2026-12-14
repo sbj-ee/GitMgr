@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 from loguru import logger
 
@@ -95,6 +95,53 @@ def get_theme_colors() -> dict[str, QColor]:
     return _DARK_COLORS if is_dark_theme() else _LIGHT_COLORS
 
 
+def build_palette(name: str) -> QPalette:
+    """Build a QPalette matching a theme.
+
+    The QSS files only style widgets they name. Plain container widgets
+    (scroll-area contents, stacked pages, etc.) fall back to the palette,
+    so the palette must agree with the stylesheet or those areas render
+    in the platform's default light colors under the dark theme.
+    """
+    if name != "dark":
+        return QApplication.style().standardPalette()
+
+    pal = QPalette()
+    window = QColor("#1e1e1e")
+    base = QColor("#1e1e1e")
+    alt_base = QColor("#252526")
+    text = QColor("#cccccc")
+    disabled = QColor("#5a5a5a")
+    button = QColor("#3c3c3c")
+    highlight = QColor("#094771")
+
+    role = QPalette.ColorRole
+    pal.setColor(role.Window, window)
+    pal.setColor(role.WindowText, text)
+    pal.setColor(role.Base, base)
+    pal.setColor(role.AlternateBase, alt_base)
+    pal.setColor(role.Text, text)
+    pal.setColor(role.Button, button)
+    pal.setColor(role.ButtonText, text)
+    pal.setColor(role.BrightText, QColor("#ffffff"))
+    pal.setColor(role.ToolTipBase, alt_base)
+    pal.setColor(role.ToolTipText, text)
+    pal.setColor(role.PlaceholderText, QColor("#808080"))
+    pal.setColor(role.Highlight, highlight)
+    pal.setColor(role.HighlightedText, QColor("#ffffff"))
+    pal.setColor(role.Link, QColor("#569cd6"))
+    pal.setColor(role.Light, QColor("#505050"))
+    pal.setColor(role.Midlight, QColor("#454545"))
+    pal.setColor(role.Mid, QColor("#3c3c3c"))
+    pal.setColor(role.Dark, QColor("#181818"))
+    pal.setColor(role.Shadow, QColor("#000000"))
+
+    group = QPalette.ColorGroup.Disabled
+    for r in (role.WindowText, role.Text, role.ButtonText):
+        pal.setColor(group, r, disabled)
+    return pal
+
+
 def available_themes() -> list[str]:
     """Return list of available theme names."""
     themes = []
@@ -124,12 +171,14 @@ def apply_theme(name: str) -> None:
     if app is None:
         return
 
-    stylesheet = qss_path.read_text()
-    app.setStyleSheet(stylesheet)
-
-    # Persist the choice
+    # Persist the choice first: widgets that restyle themselves on the
+    # palette change below query current_theme()/is_dark_theme().
     settings = QSettings()
     settings.setValue(SETTING_KEY, name)
+
+    stylesheet = qss_path.read_text()
+    app.setPalette(build_palette(name))
+    app.setStyleSheet(stylesheet)
     logger.info("Applied theme: {}", name)
 
 

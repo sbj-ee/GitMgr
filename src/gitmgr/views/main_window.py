@@ -65,6 +65,7 @@ from gitmgr.views.pullrequest_view import PullRequestView
 from gitmgr.views.rebase_view import RebaseView
 from gitmgr.views.reflog_view import ReflogView
 from gitmgr.views.sidebar import Sidebar
+from gitmgr.views.error_indicator import ErrorIndicator
 from gitmgr.views.statusbar_progress import StatusBarProgress
 from gitmgr.views.revision_browser import RevisionBrowserView
 from gitmgr.views.welcome_view import WelcomeView
@@ -826,7 +827,7 @@ class MainWindow(QMainWindow):
         # Pull button with merge/rebase dropdown
         self._pull_btn = QToolButton(self)
         self._pull_btn.setText("Pull")
-        self._pull_btn.setToolTip("Pull changes from remote (Ctrl+Shift+P)")
+        self._pull_btn.setToolTip("Pull changes from remote")
         self._pull_btn.setEnabled(False)
         self._pull_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self._pull_btn.clicked.connect(self._on_pull)
@@ -900,6 +901,9 @@ class MainWindow(QMainWindow):
         self._repo_state_label.hide()
         self._repo_state_label.installEventFilter(self)
         status.addWidget(self._repo_state_label)
+
+        self._error_indicator = ErrorIndicator(self)
+        status.addPermanentWidget(self._error_indicator)
 
         self._progress_widget = StatusBarProgress()
         status.addPermanentWidget(self._progress_widget)
@@ -1108,12 +1112,10 @@ class MainWindow(QMainWindow):
             ),
         ])
 
-        # Global shortcut
+        # Ctrl+Shift+P is bound on the View > Command Palette action; a
+        # second QShortcut with the same key would make it ambiguous and
+        # Qt would fire neither.
         from PySide6.QtGui import QShortcut
-        palette_shortcut = QShortcut(
-            QKeySequence("Ctrl+Shift+P"), self
-        )
-        palette_shortcut.activated.connect(self._show_command_palette)
 
         # Tab shortcuts
         close_tab_shortcut = QShortcut(QKeySequence("Ctrl+W"), self)
@@ -3650,7 +3652,7 @@ class MainWindow(QMainWindow):
     def _on_worker_error(self, message: str, traceback: str):
         """Handle errors from background workers."""
         logger.error("Worker error: {}", message)
-        self.statusBar().showMessage(f"Error: {message}", 5000)
+        self._error_indicator.add_error(message, traceback)
 
     # ── Recent repositories ──────────────────────────────────────────
 

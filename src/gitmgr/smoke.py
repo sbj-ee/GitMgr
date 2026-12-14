@@ -11,7 +11,9 @@ throw-away directory first.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import traceback
@@ -22,6 +24,7 @@ from loguru import logger
 def isolate_user_state() -> None:
     """Redirect config/data/cache to a temp dir so the test leaves no trace."""
     root = tempfile.mkdtemp(prefix="gitmgr-smoke-")
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
     os.environ["XDG_CONFIG_HOME"] = os.path.join(root, "config")
     os.environ["XDG_DATA_HOME"] = os.path.join(root, "data")
     os.environ["XDG_CACHE_HOME"] = os.path.join(root, "cache")

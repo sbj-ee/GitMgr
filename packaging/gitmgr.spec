@@ -33,6 +33,7 @@ binaries = collect_dynamic_libs("pygit2")
 
 hiddenimports = collect_submodules("pygit2")
 hiddenimports += [
+    "gitmgr._version",  # written by setuptools-scm during pip install
     "_cffi_backend",
     "cffi",
     "loguru",

@@ -31,6 +31,8 @@ cp -a "${ROOT}/dist/gitmgr/." "${BUILD_DIR}/"
 cp "${ROOT}/packaging/linux/gitmgr.desktop" "${BUILD_DIR}/"
 cp "${ROOT}/packaging/linux/install-portable.sh" "${BUILD_DIR}/install.sh"
 cp "${ROOT}/src/gitmgr/resources/icons/logo.svg" "${BUILD_DIR}/gitmgr.svg"
+mkdir -p "${BUILD_DIR}/icons"
+cp "${ROOT}"/packaging/icons/png/gitmgr-{16,24,32,48}.png "${BUILD_DIR}/icons/"
 cp "${ROOT}/README.md" "${BUILD_DIR}/"
 
 tar -C "${ROOT}/dist" -czf "${ROOT}/dist/${DIST_NAME}.tar.gz" "${DIST_NAME}"

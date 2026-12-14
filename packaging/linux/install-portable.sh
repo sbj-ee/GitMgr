@@ -10,11 +10,21 @@ ICON_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor/scalable/apps"
 
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$DESKTOP_DIR" "$ICON_DIR"
 rsync -a --delete "${ROOT}/" "${INSTALL_DIR}/" \
-  --exclude install.sh --exclude README.md --exclude gitmgr.desktop
+  --exclude install.sh --exclude README.md --exclude gitmgr.desktop \
+  --exclude /icons
 ln -sf "${INSTALL_DIR}/gitmgr" "${BIN_DIR}/gitmgr"
 if [[ -f "${ROOT}/gitmgr.svg" ]]; then
   cp "${ROOT}/gitmgr.svg" "${ICON_DIR}/gitmgr.svg"
 fi
+HICOLOR_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor"
+# Small sizes use the simplified logo, drawn for legibility at that size.
+for size in 16 24 32 48; do
+  png="${ROOT}/icons/gitmgr-${size}.png"
+  if [[ -f "$png" ]]; then
+    mkdir -p "${HICOLOR_DIR}/${size}x${size}/apps"
+    cp "$png" "${HICOLOR_DIR}/${size}x${size}/apps/gitmgr.png"
+  fi
+done
 
 sed "s|@BINDIR@|${BIN_DIR}|g" "${ROOT}/gitmgr.desktop" \
   > "${DESKTOP_DIR}/gitmgr.desktop"

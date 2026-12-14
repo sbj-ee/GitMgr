@@ -24,6 +24,15 @@ LANE_WIDTH = 18
 NODE_RADIUS = 5
 LINE_WIDTH = 2.0
 GRAPH_PADDING = 8  # padding between graph and text
+GRAPH_LEFT_MARGIN = 4
+
+# Wide graphs (many parallel branches) are squeezed so the commit
+# descriptions stay readable: the graph gets at most this share of the
+# Description column (but always room for a few full-width lanes), lanes
+# shrink toward MIN_LANE_WIDTH, and anything still wider is clipped.
+MAX_GRAPH_FRACTION = 0.35
+MIN_GRAPH_LANES = 4
+MIN_LANE_WIDTH = 8
 
 # Ref label pill styling
 PILL_HEIGHT = 16
@@ -54,6 +63,7 @@ class GraphMessageDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self._nodes: list[GraphNode] = []
         self._max_graph_width: int = 0
+        self._lane_count: int = 0
 
     def set_graph_nodes(self, nodes: list[GraphNode]):
         """Update the graph data and recompute the max width."""
@@ -63,6 +73,7 @@ class GraphMessageDelegate(QStyledItemDelegate):
     def _compute_max_graph_width(self) -> int:
         """Compute a consistent graph width from the max lane used."""
         if not self._nodes:
+            self._lane_count = 0
             return 0
         max_col = 0
         for node in self._nodes:
@@ -73,16 +84,36 @@ class GraphMessageDelegate(QStyledItemDelegate):
                 max_col = max(max_col, c)
             for c in node.outgoing_lanes:
                 max_col = max(max_col, c)
-        return (max_col + 1) * LANE_WIDTH + GRAPH_PADDING
+        self._lane_count = max_col + 1
+        return self._lane_count * LANE_WIDTH + GRAPH_PADDING
 
     @property
     def graph_width(self) -> int:
-        """The pixel width used by the graph area."""
+        """The pixel width the graph would use at full lane spacing."""
         return self._max_graph_width
 
-    def _lane_x(self, left: float, col: int) -> float:
+    def graph_layout(self, cell_width: int) -> tuple[float, int]:
+        """Lane spacing and total graph width (incl. padding) for a cell.
+
+        Full LANE_WIDTH spacing when the graph fits in MAX_GRAPH_FRACTION of
+        the column; otherwise lanes are squeezed (down to MIN_LANE_WIDTH)
+        and the graph is clipped at that share.
+        """
+        lanes = self._lane_count
+        if lanes <= 0:
+            return float(LANE_WIDTH), 0
+        cap = max(MIN_GRAPH_LANES * LANE_WIDTH,
+                  int(cell_width * MAX_GRAPH_FRACTION))
+        full = lanes * LANE_WIDTH + GRAPH_LEFT_MARGIN
+        if full <= cap:
+            return float(LANE_WIDTH), full + GRAPH_PADDING
+        lane_w = max(float(MIN_LANE_WIDTH), (cap - GRAPH_LEFT_MARGIN) / lanes)
+        width = min(int(lanes * lane_w) + GRAPH_LEFT_MARGIN, cap)
+        return lane_w, width + GRAPH_PADDING
+
+    def _lane_x(self, left: float, col: int, lane_w: float = LANE_WIDTH) -> float:
         """Get the x center coordinate for a lane column."""
-        return left + col * LANE_WIDTH + LANE_WIDTH // 2 + 4
+        return left + GRAPH_LEFT_MARGIN + col * lane_w + lane_w / 2
 
     def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex):
         """Paint graph + message text in one cell."""
@@ -99,14 +130,15 @@ class GraphMessageDelegate(QStyledItemDelegate):
 
         # HiDPI scaling
         dpr = painter.device().devicePixelRatioF() if painter.device() else 1.0
-        node_radius = NODE_RADIUS * dpr
-        line_width = LINE_WIDTH * dpr
+        lane_w, gw = self.graph_layout(rect.width())
+        # Squeezed lanes get proportionally smaller dots and thinner lines.
+        node_radius = min(NODE_RADIUS, lane_w * 0.42) * dpr
+        line_width = min(LINE_WIDTH, max(lane_w / 4, 1.25)) * dpr
 
         # Background for selection
         if option.state & QStyle.StateFlag.State_Selected:
             painter.fillRect(rect, option.palette.highlight())
 
-        gw = self._max_graph_width
         left = float(rect.left())
         mid_y = float(rect.center().y())
         top_y = float(rect.top())
@@ -115,6 +147,11 @@ class GraphMessageDelegate(QStyledItemDelegate):
         outgoing = set(node.outgoing_lanes)
 
         # ── Graph drawing ────────────────────────────────────────────
+
+        # Lanes beyond the capped width are cut off, not drawn over text.
+        painter.save()
+        painter.setClipRect(QRectF(rect.left(), rect.top(),
+                                   max(gw - GRAPH_PADDING / 2, 0), rect.height()))
 
         # Helper to get stable lane color from lane_color_map
         lcm = node.lane_color_map
@@ -128,22 +165,22 @@ class GraphMessageDelegate(QStyledItemDelegate):
         for col in through:
             color = _lane_color(col)
             painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            x = self._lane_x(left, col)
+            x = self._lane_x(left, col, lane_w)
             painter.drawLine(QPointF(x, top_y), QPointF(x, bot_y))
 
         # 2. Incoming line to this node from above
         if node.column in incoming:
             color = _lane_color(node.column)
             painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            x = self._lane_x(left, node.column)
+            x = self._lane_x(left, node.column, lane_w)
             painter.drawLine(QPointF(x, top_y), QPointF(x, mid_y))
 
         # 3. Outgoing lines from node to parent lanes
         for pcol in node.parent_columns:
             color = _lane_color(pcol)
             painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            x_node = self._lane_x(left, node.column)
-            x_parent = self._lane_x(left, pcol)
+            x_node = self._lane_x(left, node.column, lane_w)
+            x_parent = self._lane_x(left, pcol, lane_w)
             if node.column == pcol:
                 painter.drawLine(QPointF(x_node, mid_y), QPointF(x_node, bot_y))
             else:
@@ -158,8 +195,8 @@ class GraphMessageDelegate(QStyledItemDelegate):
             if col not in outgoing and col not in through:
                 color = _lane_color(col)
                 painter.setPen(QPen(color, line_width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                x_from = self._lane_x(left, col)
-                x_to = self._lane_x(left, node.column)
+                x_from = self._lane_x(left, col, lane_w)
+                x_to = self._lane_x(left, node.column, lane_w)
                 path = QPainterPath()
                 path.moveTo(x_from, top_y)
                 ctrl_y = top_y + (mid_y - top_y) * 0.5
@@ -167,11 +204,12 @@ class GraphMessageDelegate(QStyledItemDelegate):
                 painter.drawPath(path)
 
         # 5. Node circle (ring: theme-aware center, colored border)
-        node_x = self._lane_x(left, node.column)
+        node_x = self._lane_x(left, node.column, lane_w)
         color = LANE_COLORS[node.color_index % len(LANE_COLORS)]
         painter.setPen(QPen(color, 2.5 * dpr))
         painter.setBrush(option.palette.base().color())
         painter.drawEllipse(QPointF(node_x, mid_y), node_radius, node_radius)
+        painter.restore()  # end of graph clip
 
         # ── Ref label pills ───────────────────────────────────────────
 

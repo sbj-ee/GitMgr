@@ -62,6 +62,15 @@ DESKTOP_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor/scalable/apps"
 mkdir -p "$DESKTOP_DIR" "$ICON_DIR"
 cp "${ROOT}/src/gitmgr/resources/icons/logo.svg" "${ICON_DIR}/gitmgr.svg"
+HICOLOR_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/icons/hicolor"
+# Small sizes use the simplified logo, drawn for legibility at that size.
+for size in 16 24 32 48; do
+  png="${ROOT}/packaging/icons/png/gitmgr-${size}.png"
+  if [[ -f "$png" ]]; then
+    mkdir -p "${HICOLOR_DIR}/${size}x${size}/apps"
+    cp "$png" "${HICOLOR_DIR}/${size}x${size}/apps/gitmgr.png"
+  fi
+done
 sed "s|@BINDIR@|${PREFIX}/bin|g" "${ROOT}/packaging/linux/gitmgr.desktop" \
   > "${DESKTOP_DIR}/gitmgr.desktop"
 chmod 644 "${DESKTOP_DIR}/gitmgr.desktop"

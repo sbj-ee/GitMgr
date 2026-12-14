@@ -5,7 +5,7 @@ from __future__ import annotations
 import difflib
 import html
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import QEvent, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -149,8 +149,20 @@ def _content_label_flags() -> Qt.TextInteractionFlag:
     )
 
 
+def _preserve_whitespace(rich_html: str, word_wrap: bool) -> str:
+    """Wrap rich text so Qt keeps leading/repeated spaces and tabs.
+
+    Qt's rich-text engine collapses whitespace like HTML does, which
+    erased code indentation in diff lines.
+    """
+    mode = "pre-wrap" if word_wrap else "pre"
+    return f"<div style='white-space:{mode};'>{rich_html}</div>"
+
+
 def _configure_content_label(label: QLabel, word_wrap: bool) -> None:
     """Apply word wrap and text selection to a diff content label."""
+    if label.textFormat() == Qt.TextFormat.RichText:
+        label.setText(_preserve_whitespace(label.text(), word_wrap))
     label.setWordWrap(word_wrap)
     label.setTextInteractionFlags(_content_label_flags())
     if word_wrap:
@@ -605,14 +617,18 @@ class SplitHunkWidget(QWidget):
                     elif j < len(dels):
                         content = dels[j].content.rstrip("\n")
                         left_panel.addWidget(
-                            self._make_label(f"-{html.escape(content)}", font, "del")
+                            self._make_label(
+                                f"-{html.escape(content)}", font, "del", rich=True,
+                            )
                         )
                         right_panel.addWidget(self._make_label("", font, "blank"))
                     else:
                         content = adds[j].content.rstrip("\n")
                         left_panel.addWidget(self._make_label("", font, "blank"))
                         right_panel.addWidget(
-                            self._make_label(f"+{html.escape(content)}", font, "add")
+                            self._make_label(
+                                f"+{html.escape(content)}", font, "add", rich=True,
+                            )
                         )
 
         left_panel.addStretch()
@@ -844,10 +860,8 @@ class DiffViewer(QWidget):
         nav.addWidget(self._ws_toggle)
 
         # Context lines spinner
-        ctx_label = QLabel("Ctx:")
-        fg = "#cccccc" if is_dark_theme() else "#24292e"
-        ctx_label.setStyleSheet(f"font-size: 11px; color: {fg};")
-        nav.addWidget(ctx_label)
+        self._ctx_label = QLabel("Ctx:")
+        nav.addWidget(self._ctx_label)
         self._ctx_spinner = QSpinBox()
         self._ctx_spinner.setRange(1, 20)
         self._ctx_spinner.setValue(3)
@@ -892,12 +906,56 @@ class DiffViewer(QWidget):
         self._message_label.hide()
         layout.addWidget(self._message_label)
 
+        self._apply_theme_styles()
+
         # Accept keyboard focus for shortcut keys
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         # Context menu
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
+
+    def _apply_theme_styles(self):
+        """(Re)apply theme-dependent inline styles to the toolbar widgets.
+
+        Inline stylesheets are computed from the active theme, so they
+        must be rebuilt when the theme changes at runtime.
+        """
+        self._styled_dark = is_dark_theme()
+        for btn in (
+            self._external_btn, self._mode_btn, self._prev_btn,
+            self._next_btn, self._batch_btn, self._ws_toggle,
+            self._ctx_spinner, self._wrap_btn,
+        ):
+            btn.setStyleSheet(_btn_ss())
+        danger_color = get_theme_colors()["danger_fg"].name()
+        self._batch_discard_btn.setStyleSheet(_btn_ss(danger_color))
+        fg = "#cccccc" if self._styled_dark else "#24292e"
+        self._ctx_label.setStyleSheet(f"font-size: 11px; color: {fg};")
+
+    def _sync_theme(self):
+        """Restyle if the theme changed since the widgets were styled."""
+        if is_dark_theme() == getattr(self, "_styled_dark", None):
+            return
+        self._apply_theme_styles()
+        # Hunk widgets bake theme colors in; rebuild them.
+        if self._current_diff:
+            self.display_diff(self._current_diff, self._is_staged_view)
+
+    def changeEvent(self, event):
+        """Restyle when the application theme (palette) changes."""
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+        ):
+            self._sync_theme()
+
+    def showEvent(self, event):
+        """Catch theme changes made while this viewer was hidden."""
+        self._sync_theme()
+        super().showEvent(event)
 
     def _toggle_split_mode(self):
         """Toggle between unified and split diff view."""
@@ -915,7 +973,8 @@ class DiffViewer(QWidget):
         self._batch_btn.setText(
             "Unstage Selected" if is_staged else "Stage Selected"
         )
-        self._batch_discard_btn.setVisible(not is_staged and not self._read_only)
+        # Visibility of both batch buttons is handled by
+        # _update_batch_buttons() above: only shown with a selection.
 
         path = diff.new_path or diff.old_path or "(unknown)"
         self._path_label.setText(path)

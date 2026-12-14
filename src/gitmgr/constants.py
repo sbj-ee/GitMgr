@@ -62,6 +62,11 @@ SPLITTER_HANDLE_WIDTH = 3
 # Threading
 STATUS_DEBOUNCE_MS = 300
 COMMIT_BATCH_SIZE = 500
+# History: show "Loading changes…" only if a commit's diff takes longer than
+# this, so quick loads swap the panel in one step instead of blanking it.
+COMMIT_LOADING_DELAY_MS = 150
+# History: how many recently viewed commit diffs to keep in memory.
+COMMIT_DIFF_CACHE_SIZE = 32
 MAX_WORKER_THREADS = 4
 
 # File watching

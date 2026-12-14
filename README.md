@@ -103,6 +103,15 @@ gitmgr
 
 The portable bundle includes its own Python runtime and does not require a separate virtual environment.
 
+### Updates
+
+**Help ▸ Check for Updates…** asks GitHub for the latest GitMgr release. GitMgr also checks on its own a few seconds after it starts, at most once a day; turn that off in **Preferences ▸ General ▸ Updates**.
+
+- **Standalone Linux bundle** (installed with its `install.sh`): **Install and Restart** downloads the new bundle, checks it, replaces `~/.local/opt/gitmgr`, and starts the new version. The previous copy is kept until the next start.
+- **Running from Python** (a clone with `scripts/install.sh`, `pip`, `pipx`, and every macOS install, since releases don't include a macOS build yet): GitMgr shows the release notes and a link to the release; update with `git pull` and `./scripts/install.sh`.
+
+Nothing is installed unless the release's `SHA256SUMS` carries a valid [minisign](https://jedisct1.github.io/minisign/) signature from GitMgr's release key (key ID `7C2D117D47733240`, built into the app) and the download matches its checksum. The repository is private, so GitMgr asks GitHub through the [GitHub CLI](https://cli.github.com/) (`gh auth login` once); GitMgr never sees or stores your token. **Skip This Version** keeps automatic checks quiet until a newer release comes out. See [docs/RELEASING.md](docs/RELEASING.md) for how releases are signed.
+
 ### Manual developer setup
 
 ```bash

@@ -1092,6 +1092,11 @@ class MainWindow(QMainWindow):
                 requires_repo=False,
             ),
             PaletteCommand(
+                "Check for Updates", "Look for a newer GitMgr release",
+                self._on_check_for_updates, "", category="Application",
+                requires_repo=False,
+            ),
+            PaletteCommand(
                 "Git Config", "Show effective Git configuration",
                 self._on_show_git_config, "", category="Application",
                 requires_repo=False,

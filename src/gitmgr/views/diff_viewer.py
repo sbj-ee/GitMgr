@@ -205,6 +205,7 @@ class HunkWidget(QWidget):
         self._is_staged = is_staged
         self._file_path = file_path
         self._word_wrap = word_wrap
+        self._read_only = read_only
         self._line_checkboxes: list[tuple[int, QCheckBox]] = []
         self._old_start, self._new_start = _parse_hunk_line_numbers(hunk.header)
 
@@ -380,10 +381,7 @@ class HunkWidget(QWidget):
         row_layout.addWidget(self._make_ln_label(old_ln_str, font))
         row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
-        cb = QCheckBox()
-        cb.setFixedWidth(20)
-        cb.toggled.connect(self._update_lines_button)
-        row_layout.addWidget(cb)
+        cb = self._add_line_selector(row_layout)
 
         label = QLabel(f"{origin}{content_html}")
         label.setFont(font)
@@ -400,13 +398,14 @@ class HunkWidget(QWidget):
 
         _configure_content_label(label, self._word_wrap)
         row_layout.addWidget(label, stretch=1)
-        self._line_checkboxes.append((line_idx, cb))
+        if cb is not None:
+            self._line_checkboxes.append((line_idx, cb))
         return row
 
     def _make_selectable_row(
         self, line_idx: int, origin: str, content: str, font: QFont,
         old_ln_str: str = "", new_ln_str: str = "",
-    ) -> tuple[QWidget, QCheckBox]:
+    ) -> tuple[QWidget, QCheckBox | None]:
         """Create a row with a checkbox for a changed line."""
         row = QWidget()
         row_layout = QHBoxLayout(row)
@@ -416,10 +415,7 @@ class HunkWidget(QWidget):
         row_layout.addWidget(self._make_ln_label(old_ln_str, font))
         row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
-        cb = QCheckBox()
-        cb.setFixedWidth(20)
-        cb.toggled.connect(self._update_lines_button)
-        row_layout.addWidget(cb)
+        cb = self._add_line_selector(row_layout)
 
         # Attempt syntax highlighting
         highlighted = _syntax_hl(content, self._file_path)
@@ -445,8 +441,23 @@ class HunkWidget(QWidget):
         _configure_content_label(label, self._word_wrap)
         row_layout.addWidget(label, stretch=1)
 
-        self._line_checkboxes.append((line_idx, cb))
+        if cb is not None:
+            self._line_checkboxes.append((line_idx, cb))
         return row, cb
+
+    def _add_line_selector(self, row_layout: QHBoxLayout) -> QCheckBox | None:
+        """Add a line-selection checkbox, or nothing for read-only diffs.
+
+        Read-only diffs (commits, comparisons) cannot stage lines, so a
+        checkbox there would suggest an action that does not exist.
+        """
+        if self._read_only:
+            return None
+        cb = QCheckBox()
+        cb.setFixedWidth(20)
+        cb.toggled.connect(self._update_lines_button)
+        row_layout.addWidget(cb)
+        return cb
 
     def _make_context_row(
         self, text: str, font: QFont,
@@ -461,9 +472,11 @@ class HunkWidget(QWidget):
         row_layout.addWidget(self._make_ln_label(old_ln_str, font))
         row_layout.addWidget(self._make_ln_label(new_ln_str, font))
 
-        spacer = QWidget()
-        spacer.setFixedWidth(20)
-        row_layout.addWidget(spacer)
+        if not self._read_only:
+            # Keep context lines aligned with the line checkboxes.
+            spacer = QWidget()
+            spacer.setFixedWidth(20)
+            row_layout.addWidget(spacer)
 
         # Strip leading space for highlighting, re-add it for display
         raw = text[1:] if text.startswith(" ") else text

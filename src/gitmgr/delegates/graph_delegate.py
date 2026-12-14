@@ -195,6 +195,10 @@ class GraphMessageDelegate(QStyledItemDelegate):
         else:
             painter.setPen(option.palette.text().color())
         painter.setFont(option.font)
+        # Elide so a narrow column ends with "…" rather than a cut-off word.
+        text = QFontMetrics(option.font).elidedText(
+            text, Qt.TextElideMode.ElideRight, max(int(text_rect.width()) - 4, 0),
+        )
         painter.drawText(
             text_rect,
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,

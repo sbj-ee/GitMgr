@@ -81,7 +81,7 @@ from gitmgr.workers.pr_worker import (
     PullRequestWorker,
 )
 from gitmgr.workers.push_worker import PushWorker
-from gitmgr.utils.icons import app_icon
+from gitmgr.utils.icons import app_icon, ui_icon
 from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.status_worker import StatusWorker
 
@@ -788,6 +788,8 @@ class MainWindow(QMainWindow):
         toolbar = QToolBar("Main Toolbar")
         toolbar.setObjectName("MainToolbar")
         toolbar.setMovable(False)
+        toolbar.setIconSize(QSize(20, 20))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         self.addToolBar(toolbar)
 
         logo_btn = QToolButton(self)
@@ -801,23 +803,28 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(logo_btn)
         toolbar.addSeparator()
 
-        self._back_action = QAction("\u25C0", self)  # ◀
+        self._back_action = QAction(ui_icon("back"), "Back", self)
         self._back_action.setToolTip("Navigate back (Alt+Left)")
         self._back_action.setShortcut(QKeySequence("Alt+Left"))
         self._back_action.setEnabled(False)
         self._back_action.triggered.connect(self._nav_go_back)
         toolbar.addAction(self._back_action)
 
-        self._forward_action = QAction("\u25B6", self)  # ▶
+        self._forward_action = QAction(ui_icon("forward"), "Forward", self)
         self._forward_action.setToolTip("Navigate forward (Alt+Right)")
         self._forward_action.setShortcut(QKeySequence("Alt+Right"))
         self._forward_action.setEnabled(False)
         self._forward_action.triggered.connect(self._nav_go_forward)
         toolbar.addAction(self._forward_action)
+        # History navigation is icon-only to keep it compact.
+        for nav_action in (self._back_action, self._forward_action):
+            nav_btn = toolbar.widgetForAction(nav_action)
+            if nav_btn is not None:
+                nav_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 
         toolbar.addSeparator()
 
-        self._commit_action = QAction("Commit", self)
+        self._commit_action = QAction(ui_icon("commit"), "Commit", self)
         self._commit_action.setToolTip("Create commit from staged changes")
         self._commit_action.setEnabled(False)
         toolbar.addAction(self._commit_action)
@@ -827,6 +834,12 @@ class MainWindow(QMainWindow):
         # Pull button with merge/rebase dropdown
         self._pull_btn = QToolButton(self)
         self._pull_btn.setText("Pull")
+        self._pull_btn.setIcon(ui_icon("pull"))
+        self._pull_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        # Leave room for the label beside the split-menu arrow.
+        self._pull_btn.setMinimumWidth(
+            self._pull_btn.fontMetrics().horizontalAdvance("Push") + 40
+        )
         self._pull_btn.setToolTip("Pull changes from remote")
         self._pull_btn.setEnabled(False)
         self._pull_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
@@ -842,6 +855,12 @@ class MainWindow(QMainWindow):
         # Push button with force-with-lease dropdown
         self._push_btn = QToolButton(self)
         self._push_btn.setText("Push")
+        self._push_btn.setIcon(ui_icon("push"))
+        self._push_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        # Leave room for the label beside the split-menu arrow.
+        self._push_btn.setMinimumWidth(
+            self._push_btn.fontMetrics().horizontalAdvance("Push") + 40
+        )
         self._push_btn.setToolTip("Push changes to remote")
         self._push_btn.setEnabled(False)
         self._push_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
@@ -854,13 +873,13 @@ class MainWindow(QMainWindow):
         self._push_btn.setMenu(push_menu)
         toolbar.addWidget(self._push_btn)
 
-        self._fetch_action = QAction("Fetch", self)
+        self._fetch_action = QAction(ui_icon("fetch"), "Fetch", self)
         self._fetch_action.setToolTip("Fetch from remote")
         self._fetch_action.setEnabled(False)
         self._fetch_action.triggered.connect(self._on_fetch)
         toolbar.addAction(self._fetch_action)
 
-        self._sync_action = QAction("Sync", self)
+        self._sync_action = QAction(ui_icon("sync"), "Sync", self)
         self._sync_action.setToolTip("Pull then push (Ctrl+Shift+Y)")
         self._sync_action.setShortcut(QKeySequence("Ctrl+Shift+Y"))
         self._sync_action.setEnabled(False)
@@ -869,14 +888,14 @@ class MainWindow(QMainWindow):
 
         toolbar.addSeparator()
 
-        self._branch_action = QAction("Branch", self)
+        self._branch_action = QAction(ui_icon("branch"), "Branch", self)
         self._branch_action.setToolTip("Create new branch (Ctrl+B)")
         self._branch_action.setShortcut(QKeySequence("Ctrl+B"))
         self._branch_action.setEnabled(False)
         self._branch_action.triggered.connect(self._on_create_branch)
         toolbar.addAction(self._branch_action)
 
-        self._stash_action = QAction("Stash", self)
+        self._stash_action = QAction(ui_icon("stash"), "Stash", self)
         self._stash_action.setToolTip("Save changes to stash")
         self._stash_action.setEnabled(False)
         self._stash_action.triggered.connect(self._on_stash_save)

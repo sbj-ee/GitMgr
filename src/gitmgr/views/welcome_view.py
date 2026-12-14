@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.constants import APP_DISPLAY_NAME
-from gitmgr.utils.icons import app_icon
+from gitmgr.utils.icons import app_icon, ui_icon
 from gitmgr.utils.settings import SettingsManager
 
 
@@ -78,12 +78,12 @@ class WelcomeView(QWidget):
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
 
-        open_btn = QPushButton("\u2702  Open Repository...")
+        open_btn = QPushButton(ui_icon("folder-open"), "  Open Repository...")
         open_btn.setFixedSize(200, 36)
         open_btn.clicked.connect(self.open_requested)
         btn_layout.addWidget(open_btn)
 
-        clone_btn = QPushButton("\u2913  Clone Repository...")
+        clone_btn = QPushButton(ui_icon("clone"), "  Clone Repository...")
         clone_btn.setFixedSize(200, 36)
         clone_btn.clicked.connect(self.clone_requested)
         btn_layout.addWidget(clone_btn)

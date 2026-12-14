@@ -121,6 +121,10 @@ class DiffFileInfo:
     hunks: list[DiffHunkInfo] = field(default_factory=list)
     additions: int = 0
     deletions: int = 0
+    # Set when the file was skipped for being larger than the diff limit;
+    # size is the larger of its old/new sizes in bytes (0 if not measured).
+    is_too_large: bool = False
+    size: int = 0
 
 
 @dataclass(frozen=True)

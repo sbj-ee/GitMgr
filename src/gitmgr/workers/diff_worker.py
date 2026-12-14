@@ -62,7 +62,9 @@ class DiffWorker(BaseWorker):
                 }
 
         algo = settings.diff_algorithm
-        engine = DiffEngine(repo, diff_algorithm=algo)
+        engine = DiffEngine(
+            repo, diff_algorithm=algo, max_file_bytes=max_kb * 1024,
+        )
 
         if self._is_staged:
             diff = engine.diff_file_staged(

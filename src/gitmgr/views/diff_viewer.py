@@ -94,6 +94,16 @@ def _pair_changed_lines(lines: list[DiffLineInfo]) -> list:
     return result
 
 
+def _format_size(num_bytes: int) -> str:
+    """Human-readable size, e.g. "43.4 MB"."""
+    size = float(num_bytes)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "bytes" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{num_bytes} bytes"
+
+
 def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
     """Compare two lines and return HTML with word-level highlighting.
 
@@ -1112,6 +1122,15 @@ class DiffViewer(QWidget):
 
         if diff.is_binary:
             self._show_message("Binary file differs")
+            return
+
+        if getattr(diff, "is_too_large", False):
+            size = _format_size(diff.size) if diff.size else "This file"
+            self._show_message(
+                f"{size} is larger than the diff limit, so its changes "
+                "aren't shown.\nRaise \"Max diff file size\" in Preferences "
+                "to see them."
+            )
             return
 
         if not diff.hunks:

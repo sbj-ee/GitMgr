@@ -8,7 +8,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QFrame,
     QListView,
+    QScrollArea,
     QSplitter,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -161,7 +163,18 @@ class CommitDetailView(QWidget):
         self._stats_label.setStyleSheet("color: #666; font-size: 11px;")
         meta_layout.addWidget(self._stats_label)
 
-        splitter.addWidget(meta_widget)
+        # The commit info scrolls, so a long message can't push the diff
+        # into a sliver (the splitter can't shrink a pane below its content).
+        self._meta_widget = meta_widget
+        self._meta_scroll = QScrollArea()
+        self._meta_scroll.setWidget(meta_widget)
+        self._meta_scroll.setWidgetResizable(True)
+        self._meta_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._meta_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._meta_scroll.setMinimumHeight(40)
+        splitter.addWidget(self._meta_scroll)
 
         # Middle: file list with stats delegate
         self._file_model = FileStatusModel()
@@ -185,7 +198,39 @@ class CommitDetailView(QWidget):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 4)
+        for i in range(3):
+            splitter.setCollapsible(i, False)
         layout.addWidget(splitter)
+        self._splitter = splitter
+        # Once the user drags a divider, keep their sizes for every commit.
+        self._user_sized = False
+        splitter.splitterMoved.connect(self._on_splitter_moved)
+
+    # Most of the panel height the commit info takes by default; the rest
+    # of a long message scrolls.
+    META_MAX_FRACTION = 0.3
+
+    def _on_splitter_moved(self, _pos: int, _index: int):
+        self._user_sized = True
+
+    def _fit_meta_height(self):
+        """Size the commit-info pane to its content, up to a cap."""
+        if self._user_sized:
+            return
+        sizes = self._splitter.sizes()
+        total = sum(sizes)
+        if total <= 0:
+            return
+        width = self._meta_scroll.viewport().width() or self._meta_scroll.width()
+        layout = self._meta_widget.layout()
+        if layout is not None and layout.hasHeightForWidth() and width > 0:
+            wanted = layout.totalHeightForWidth(width)
+        else:
+            wanted = self._meta_widget.sizeHint().height()
+        meta = max(40, min(wanted + 2, int(total * self.META_MAX_FRACTION)))
+        files = sizes[1]
+        diff = max(total - meta - files, 0)
+        self._splitter.setSizes([meta, files, diff])
 
     def display_commit(
         self,
@@ -232,6 +277,8 @@ class CommitDetailView(QWidget):
             commit.author_date.strftime("%Y-%m-%d %H:%M:%S %z")
         )
         self._message_label.setText(commit.message)
+        self._meta_scroll.verticalScrollBar().setValue(0)
+        self._fit_meta_height()
 
         if loading:
             self.show_loading()

@@ -80,3 +80,13 @@ def test_lexer_cache_key_is_file_type():
     assert _lexer_key("tools/CMakeLists.txt") == "CMakeLists.txt"
     assert _get_block_lexer("tools/CMakeLists.txt").name == "CMake"
     assert _get_block_lexer("notes.txt").name != "CMake"
+
+
+def test_too_large_file_shows_limit_message(qtbot):
+    v = DiffViewer()
+    qtbot.addWidget(v)
+    d = DiffFileInfo(old_path="big.csv", new_path="big.csv",
+                     status=FileStatus.MODIFIED, is_too_large=True, size=45541391)
+    v.display_diff(d)
+    text = v._message_label.text()
+    assert "43.4 MB" in text and "Max diff file size" in text

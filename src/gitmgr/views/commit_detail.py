@@ -191,8 +191,13 @@ class CommitDetailView(QWidget):
         self,
         commit: CommitInfo,
         file_diffs: list[DiffFileInfo] | None = None,
+        loading: bool = False,
     ):
-        """Show details for a commit, optionally with file diffs."""
+        """Show details for a commit.
+
+        With ``loading=True`` the header and message appear immediately and
+        the file list shows a loading state until set_file_diffs() is called.
+        """
         self._current_oid = commit.oid
         self._sha_label.setText(commit.oid)
 
@@ -228,8 +233,33 @@ class CommitDetailView(QWidget):
         )
         self._message_label.setText(commit.message)
 
+        if loading:
+            self.show_loading()
+        else:
+            self.set_file_diffs(file_diffs)
+
+    def show_loading(self):
+        """Show that the commit's changed files are still being computed."""
+        self._file_diffs.clear()
+        self._file_stats_delegate.set_stats({})
+        self._file_model.refresh([])
+        self._diff_viewer.clear()
+        self._diff_viewer.set_placeholder("Loading changes\u2026")
+        self._stats_label.setText("Loading changes\u2026")
+        self._stats_label.setVisible(True)
+
+    def show_load_error(self):
+        """Replace the loading state with a short failure notice."""
+        self.set_file_diffs(None)
+        self._stats_label.setText("Could not load this commit's changes")
+        self._stats_label.setVisible(True)
+        self._diff_viewer.set_placeholder("Changes unavailable")
+
+    def set_file_diffs(self, file_diffs: list[DiffFileInfo] | None):
+        """Fill the changed-files list and show the first file's diff."""
         self._file_diffs.clear()
         self._diff_viewer.clear()
+        self._diff_viewer.set_placeholder("Select a file to see its changes")
 
         if file_diffs:
             entries = []
@@ -273,6 +303,7 @@ class CommitDetailView(QWidget):
         else:
             self._file_stats_delegate.set_stats({})
             self._file_model.refresh([])
+            self._stats_label.setText("")
             self._stats_label.setVisible(False)
 
     @property
@@ -314,3 +345,4 @@ class CommitDetailView(QWidget):
         self._file_model.refresh([])
         self._file_diffs.clear()
         self._diff_viewer.clear()
+        self._diff_viewer.set_placeholder("Select a file to see its changes")

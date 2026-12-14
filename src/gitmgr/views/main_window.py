@@ -73,6 +73,7 @@ from gitmgr.views.revision_browser import RevisionBrowserView
 from gitmgr.views.welcome_view import WelcomeView
 from gitmgr.views.working_copy_view import WorkingCopyView
 from gitmgr.workers.clone_worker import CloneWorker
+from gitmgr.workers.commit_diff_worker import CommitDiffWorker
 from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
@@ -102,6 +103,10 @@ class MainWindow(QMainWindow):
         self._settings_mgr = SettingsManager()
         self._diff_ignore_ws: bool = self._settings_mgr.diff_ignore_whitespace
         self._diff_context_lines: int = self._settings_mgr.diff_context_lines
+        # In-flight commit diff (History selection); superseded ones are
+        # cancelled and their results ignored.
+        self._commit_diff_worker: CommitDiffWorker | None = None
+        self._pending_commit_oid: str | None = None
         self._current_diff_file: Optional[str] = None
         self._current_diff_source: str = ""  # "unstaged"/"staged"/"commit:<oid>"
 
@@ -1694,15 +1699,54 @@ class MainWindow(QMainWindow):
         ):
             return  # Already showing it (e.g. click after a selection change)
         self._right_stack.setCurrentIndex(1)  # Show commit detail
-        file_diffs = None
-        if self._repo_path:
-            try:
-                repo = pygit2.Repository(self._repo_path)
-                engine = DiffEngine(repo)
-                file_diffs = engine.diff_commit(commit.oid)
-            except Exception as exc:
-                logger.debug("Commit diff failed: {}", exc)
-        self._commit_detail.display_commit(commit, file_diffs=file_diffs)
+
+        if self._commit_diff_worker is not None:
+            self._commit_diff_worker.cancel()
+            self._commit_diff_worker = None
+
+        if not self._repo_path:
+            self._pending_commit_oid = None
+            self._commit_detail.display_commit(commit, file_diffs=None)
+            return
+
+        # Header and message appear immediately; files fill in when the
+        # background diff finishes.
+        self._commit_detail.display_commit(commit, loading=True)
+        self._pending_commit_oid = commit.oid
+
+        from PySide6.QtCore import QThreadPool
+
+        worker = CommitDiffWorker(
+            self._repo_path, commit.oid,
+            ignore_whitespace=self._diff_ignore_ws,
+            context_lines=self._diff_context_lines,
+        )
+        worker.signals.finished.connect(self._on_commit_diff_loaded)
+        worker.signals.error.connect(
+            lambda msg, tb, oid=commit.oid: self._on_commit_diff_error(oid, msg, tb)
+        )
+        self._commit_diff_worker = worker
+        QThreadPool.globalInstance().start(worker)
+
+    @Slot(object)
+    def _on_commit_diff_loaded(self, result: dict):
+        """Show a commit's file diffs, unless the user has moved on."""
+        oid = result.get("oid")
+        if oid != self._pending_commit_oid or self._commit_detail.current_oid != oid:
+            return  # Stale: another commit was selected meanwhile
+        self._pending_commit_oid = None
+        self._commit_diff_worker = None
+        self._commit_detail.set_file_diffs(result.get("diffs"))
+
+    def _on_commit_diff_error(self, oid: str, message: str, traceback: str):
+        """Report a failed commit diff and clear its loading state."""
+        if oid != self._pending_commit_oid:
+            return
+        self._pending_commit_oid = None
+        self._commit_diff_worker = None
+        if self._commit_detail.current_oid == oid:
+            self._commit_detail.show_load_error()
+        self._on_worker_error(f"Could not load changes for {oid[:8]}: {message}", traceback)
 
     @Slot(str)
     def _on_parent_commit_clicked(self, oid: str):
@@ -2725,10 +2769,8 @@ class MainWindow(QMainWindow):
                 parent_oids=[str(p.id) for p in commit.parents],
             )
 
-            engine = DiffEngine(repo)
-            file_diffs = engine.diff_commit(oid)
-            self._commit_detail.display_commit(commit_info, file_diffs=file_diffs)
-            self._right_stack.setCurrentIndex(1)  # Show commit detail
+            # Same background path as History selection (diff off the UI thread).
+            self._on_commit_selected(commit_info)
         except Exception as exc:
             logger.error("Stash preview failed: {}", exc)
             self.statusBar().showMessage(f"Stash preview failed: {exc}", 5000)

@@ -36,7 +36,6 @@ from gitmgr.constants import (
     CENTER_PANEL_MIN_WIDTH,
     COMMIT_DIFF_CACHE_SIZE,
     COMMIT_LOADING_DELAY_MS,
-    COMMIT_PANEL_MAX_HEIGHT,
     RIGHT_PANEL_DEFAULT_WIDTH,
     RIGHT_PANEL_MIN_WIDTH,
     SIDEBAR_DEFAULT_WIDTH,
@@ -419,7 +418,6 @@ class MainWindow(QMainWindow):
         center_layout.addWidget(self._center_stack, stretch=1)
 
         self._commit_panel = CommitPanel()
-        self._commit_panel.setMaximumHeight(COMMIT_PANEL_MAX_HEIGHT)
         self._commit_panel.commit_requested.connect(self._on_commit)
         self._commit_panel.amend_toggled.connect(self._on_amend_toggled)
         self._working_copy.attach_commit_panel(self._commit_panel)

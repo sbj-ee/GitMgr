@@ -15,6 +15,15 @@ from gitmgr.core.external_tools import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _temp_files_in_tmp_path(tmp_path, monkeypatch):
+    """Keep the launcher's temp folders out of the real /tmp."""
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+
+
 class TestResolveToolPath:
     def test_resolve_absolute_path(self, tmp_path):
         exe = tmp_path / "meld"
@@ -106,14 +115,14 @@ class TestLaunchDiffTool:
         assert proc is mock_proc
         mock_popen.assert_called_once()
 
-        # Verify Popen was called with the tool path and two file arguments
+        # Meld gets its labels, then the two files
         call_args = mock_popen.call_args[0][0]
-        assert call_args[0] == "/usr/bin/meld"
-        assert len(call_args) == 3  # tool, old_file, new_file
+        assert call_args[:5] == ["/usr/bin/meld", "--label", "base", "--label", "modified"]
+        assert len(call_args) == 7
 
         # Verify the temp files were written with correct content
-        old_file = call_args[1]
-        new_file = call_args[2]
+        old_file = call_args[5]
+        new_file = call_args[6]
         assert os.path.basename(old_file) == "base"
         assert os.path.basename(new_file) == "modified"
 

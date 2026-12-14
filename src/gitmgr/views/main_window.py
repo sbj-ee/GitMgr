@@ -112,6 +112,9 @@ class MainWindow(QMainWindow):
         self._commit_diff_worker: CommitDiffWorker | None = None
         self._pending_commit_oid: str | None = None
         self._pending_commit: CommitInfo | None = None
+        # Commits shown by Compare Commits in the main diff viewer, for
+        # External Diff; cleared when a working-copy diff replaces it.
+        self._compare_oids: tuple[str, str] | None = None
         # Recently viewed commit diffs, so revisiting a commit is instant.
         # Keyed by (repo path, oid, ignore-whitespace, context lines).
         self._commit_diff_cache: OrderedDict = OrderedDict()
@@ -453,6 +456,9 @@ class MainWindow(QMainWindow):
 
         self._commit_detail = CommitDetailView()
         self._commit_detail.parent_clicked.connect(self._on_parent_commit_clicked)
+        self._commit_detail.diff_viewer.external_diff_requested.connect(
+            self._on_commit_external_diff
+        )
         self._right_stack.addWidget(self._commit_detail)  # page 1
 
         self._blame_view = BlameView()
@@ -1647,6 +1653,7 @@ class MainWindow(QMainWindow):
         # Working-copy diffs are editable; a previous commit comparison may
         # have left the shared viewer read-only.
         self._diff_viewer.set_read_only(False)
+        self._compare_oids = None
         if diff:
             self._diff_viewer.display_diff(diff, is_staged=is_staged)
         else:
@@ -4028,41 +4035,49 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_external_diff(self):
-        """Open the current diff in an external diff tool."""
+        """Open the working-copy (or Compare Commits) diff in an external tool."""
+        diff = self._diff_viewer.current_diff
+        if self._compare_oids is not None and self._diff_viewer.is_read_only:
+            self._open_external_diff(diff, compare=self._compare_oids)
+        else:
+            self._open_external_diff(diff, staged=self._diff_viewer.is_staged_view)
+
+    @Slot()
+    def _on_commit_external_diff(self):
+        """Open the History panel's file diff in an external tool."""
+        self._open_external_diff(
+            self._commit_detail.diff_viewer.current_diff,
+            commit_oid=self._commit_detail.current_oid or None,
+        )
+
+    def _open_external_diff(self, diff, *, staged: bool = False,
+                            commit_oid: str | None = None,
+                            compare: tuple[str, str] | None = None):
+        """Show the two versions of a diffed file in the external diff tool."""
         from gitmgr.utils.settings import SettingsManager
 
+        if not diff or not self._repo_path:
+            self.statusBar().showMessage("Select a file first", 3000)
+            return
         tool = SettingsManager().external_diff_tool
         if not tool:
             tool = self._pick_external_tool("diff")
             if not tool:
                 return
-        diff = self._diff_viewer.current_diff
-        if not diff or not self._repo_path:
-            return
         try:
-            from gitmgr.core.external_tools import launch_diff_tool
-            file_path = diff.new_path or diff.old_path or ""
-            repo = pygit2.Repository(self._repo_path)
-            # Get old content from HEAD
-            old_content = b""
-            try:
-                head_commit = repo.head.peel(pygit2.Commit)
-                entry = head_commit.tree[file_path]
-                old_content = repo.get(entry.id).data
-            except (KeyError, AttributeError):
-                pass
-            # Get new content from working directory
-            full_path = os.path.join(self._repo_path, file_path)
-            new_content = b""
-            if os.path.exists(full_path):
-                with open(full_path, "rb") as f:
-                    new_content = f.read()
-            launch_diff_tool(
-                tool, old_content, new_content,
-                old_label=f"{file_path} (HEAD)",
-                new_label=f"{file_path} (working)",
+            from gitmgr.core.external_tools import file_versions, launch_diff_tool
+
+            versions = file_versions(
+                pygit2.Repository(self._repo_path),
+                diff.old_path, diff.new_path,
+                staged=staged, commit_oid=commit_oid, compare=compare,
             )
-            self.statusBar().showMessage(f"Opened in {tool}", 3000)
+            launch_diff_tool(
+                tool, versions.old_content, versions.new_content,
+                old_label=versions.old_label, new_label=versions.new_label,
+                file_name=versions.file_name,
+            )
+            self.statusBar().showMessage(f"Opened in {os.path.basename(tool)}", 3000)
         except Exception as exc:
             logger.error("External diff failed: {}", exc)
             QMessageBox.warning(self, "External Diff Failed", str(exc))
@@ -4625,6 +4640,7 @@ class MainWindow(QMainWindow):
             diffs = engine.diff_between_commits(oid_a, oid_b)
             if diffs:
                 self._diff_viewer.set_read_only(True)
+                self._compare_oids = (oid_a, oid_b)
                 self._diff_viewer.display_diff(diffs[0], is_staged=False)
             self.statusBar().showMessage(
                 f"Comparing {oid_a[:8]}..{oid_b[:8]} ({len(diffs)} files)", 3000

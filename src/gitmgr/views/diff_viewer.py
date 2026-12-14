@@ -850,6 +850,15 @@ class DiffViewer(QWidget):
         """Set read-only mode (hides stage/unstage buttons on hunks)."""
         self._read_only = read_only
 
+    @property
+    def is_read_only(self) -> bool:
+        return self._read_only
+
+    @property
+    def is_staged_view(self) -> bool:
+        """Whether the shown diff is of staged (index) changes."""
+        return self._is_staged_view
+
     def set_whitespace_ignore(self, ignore: bool):
         """Set whitespace toggle state without emitting signal."""
         self._ws_toggle.blockSignals(True)

@@ -169,3 +169,24 @@ def test_error_clears_loading_and_reports(qtbot, window, two_commits):
     assert window._pending_commit_oid is None
     assert window._commit_detail._stats_label.text().startswith("Could not load")
     assert "boom" in window._error_indicator.errors[-1].message
+
+
+def test_history_external_diff_opens_that_commits_versions(qtbot, window, two_commits, monkeypatch):
+    from gitmgr.utils.settings import SettingsManager
+
+    repo_path, _a, b = two_commits
+    window._on_commit_selected(_info(repo_path, b))
+    detail = window._commit_detail
+    qtbot.waitUntil(lambda: detail._file_model.rowCount() == 1, timeout=5000)
+
+    monkeypatch.setattr(SettingsManager, "external_diff_tool", property(lambda self: "meld"))
+    calls = []
+    monkeypatch.setattr(
+        "gitmgr.core.external_tools.launch_diff_tool",
+        lambda tool, old, new, **kw: calls.append((tool, old, new, kw)),
+    )
+    detail.diff_viewer._external_btn.click()
+    assert len(calls) == 1
+    tool, old, new, kw = calls[0]
+    assert tool == "meld" and kw["file_name"] == "b.txt"
+    assert b[:8] in kw["new_label"]

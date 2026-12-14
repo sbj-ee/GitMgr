@@ -210,6 +210,11 @@ class CommitDetailView(QWidget):
     # of a long message scrolls.
     META_MAX_FRACTION = 0.3
 
+    @property
+    def diff_viewer(self) -> DiffViewer:
+        """The panel's read-only diff viewer."""
+        return self._diff_viewer
+
     def _on_splitter_moved(self, _pos: int, _index: int):
         self._user_sized = True
 

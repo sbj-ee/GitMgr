@@ -193,7 +193,54 @@ def _parse_hunk_line_numbers(header: str) -> tuple[int, int]:
     return 1, 1
 
 
-class HunkWidget(QWidget):
+class _PinnedHeaderMixin:
+    """A hunk header bar (title, checkbox, buttons) that stays in view.
+
+    The bar is not part of the hunk's layout: the layout reserves its
+    height, and the bar is positioned over that space. DiffViewer pins it
+    to the visible part of the scroll area, so the buttons stay reachable
+    when long lines make the hunk much wider than the pane.
+    """
+
+    def _install_header_bar(self, header: QHBoxLayout, layout: QVBoxLayout,
+                            title: QLabel):
+        # The title gives way (clipped, full text in its tooltip) so the
+        # buttons always fit in the visible width.
+        title.setToolTip(title.text())
+        title.setMinimumWidth(1)  # 0 would mean "use the text width"
+        title.setSizePolicy(QSizePolicy.Policy.Preferred,
+                            QSizePolicy.Policy.Preferred)
+        self._header_bar = QWidget(self)
+        self._header_bar.setLayout(header)
+        # Buttons keep their full labels; the title is what gives way.
+        for button in self._header_bar.findChildren(QPushButton):
+            button.setMinimumWidth(button.sizeHint().width())
+        self._header_h = self._header_bar.sizeHint().height()
+        layout.addSpacing(self._header_h)
+        self._header_pin: tuple[int, int] | None = None
+        self._place_header_bar()
+
+    def pin_header(self, x: int, width: int) -> None:
+        """Show the header bar at x (hunk coordinates), width pixels wide."""
+        self._header_pin = (max(x, 0), max(width, 0))
+        self._place_header_bar()
+
+    def _place_header_bar(self) -> None:
+        if self._header_pin is None:
+            x, w = 0, self.width()
+        else:
+            x, w = self._header_pin
+        # Never narrower than the buttons need (they'd be clipped).
+        w = max(w, self._header_bar.minimumSizeHint().width())
+        self._header_bar.setGeometry(x, 0, w, self._header_h)
+        self._header_bar.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_header_bar()
+
+
+class HunkWidget(_PinnedHeaderMixin, QWidget):
     """Displays a single diff hunk with stage/unstage controls.
 
     Supports both hunk-level (stage all lines) and line-level
@@ -291,7 +338,7 @@ class HunkWidget(QWidget):
         else:
             self._lines_btn = None
 
-        layout.addLayout(header)
+        self._install_header_bar(header, layout, header_label)
 
         # Render lines with word-level highlighting
         font = _mono_font()
@@ -649,7 +696,7 @@ class HunkWidget(QWidget):
 
 # ── Split (Side-by-Side) Hunk Widget ────────────────────────────────
 
-class SplitHunkWidget(QWidget):
+class SplitHunkWidget(_PinnedHeaderMixin, QWidget):
     """Displays a diff hunk in side-by-side (split) view.
 
     Left column shows old lines, right column shows new lines.
@@ -699,7 +746,7 @@ class SplitHunkWidget(QWidget):
             btn.setStyleSheet(_btn_ss())
             btn.clicked.connect(lambda: self.action_clicked.emit(self._hunk_index))
             header.addWidget(btn)
-        outer.addLayout(header)
+        self._install_header_bar(header, outer, header_label)
 
         # Side-by-side content
         split = QHBoxLayout()
@@ -1046,6 +1093,11 @@ class DiffViewer(QWidget):
         self._hunk_layout.setSpacing(8)
         self._hunk_layout.addStretch()
         self._scroll.setWidget(self._hunk_container)
+        # Keep hunk header bars (and their buttons) in the visible area.
+        self._scroll.horizontalScrollBar().valueChanged.connect(
+            lambda _v: self._pin_hunk_headers()
+        )
+        self._scroll.viewport().installEventFilter(self)
 
         # Fallback for binary/no-change messages
         self._message_label = QLabel("")
@@ -1202,6 +1254,25 @@ class DiffViewer(QWidget):
 
         self._current_hunk_idx = 0 if self._hunk_widgets else -1
         self._update_nav_state()
+        self._pin_hunk_headers()
+
+    def eventFilter(self, obj, event):
+        if obj is self._scroll.viewport() and event.type() in (
+            QEvent.Type.Resize, QEvent.Type.LayoutRequest,
+        ):
+            self._pin_hunk_headers()
+        return super().eventFilter(obj, event)
+
+    def _pin_hunk_headers(self):
+        """Position each hunk's header bar over the visible horizontal span."""
+        widgets = getattr(self, "_hunk_widgets", None)
+        if not widgets:
+            return
+        scroll_x = self._scroll.horizontalScrollBar().value()
+        view_w = self._scroll.viewport().width()
+        for w in widgets:
+            if hasattr(w, "pin_header"):
+                w.pin_header(scroll_x - w.x(), view_w)
 
     def clear(self):
         """Clear the diff display."""

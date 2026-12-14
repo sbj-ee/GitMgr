@@ -1,11 +1,11 @@
 """Fetching the latest release and its signed assets (no Qt).
 
-GitMgr's repository is private, so the GitHub API answers 404 to anonymous
-requests. The updater therefore asks the GitHub CLI (``gh``, which GitMgr
-already uses for pull requests) first: ``gh api`` carries the user's own
-login, so GitMgr never sees or stores a token. When ``gh`` is missing or not
-signed in, it falls back to anonymous HTTPS, which works once the
-repository (or a releases mirror) is public.
+GitMgr's repository is public, so the update check works without the GitHub
+CLI: anonymous HTTPS to the GitHub API is enough. When the GitHub CLI
+(``gh``, which GitMgr already uses for pull requests) is installed, the
+updater asks it first: ``gh api`` carries the user's own login, so GitMgr
+never sees or stores a token. When ``gh`` is missing or not signed in, it
+falls back to anonymous HTTPS.
 
 Either way the transport is untrusted: nothing is installed unless
 SHA256SUMS verifies against the release key compiled into the app

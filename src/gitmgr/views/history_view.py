@@ -118,15 +118,21 @@ class HistoryView(QWidget):
         self._table.verticalHeader().setVisible(False)
         self._table.setShowGrid(False)
 
-        # Column sizing — all interactive, description absorbs remaining space
+        # Column sizing: Description stretches to fill the view; the
+        # others are user-resizable and sized to fit their typical content,
+        # so nothing needs a horizontal scrollbar.
         header = self._table.horizontalHeader()
         header.setStretchLastSection(False)
+        header.setMinimumSectionSize(40)
         for col in range(header.count()):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(COL_AUTHOR, 140)
-        header.resizeSection(COL_DATE, 140)
-        header.resizeSection(COL_SHA, 80)
-        self._stretch_description_column()
+        header.setSectionResizeMode(COL_GRAPH, QHeaderView.ResizeMode.Stretch)
+        for col, width in self._default_column_widths().items():
+            header.resizeSection(col, width)
+        self._table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self._table.setTextElideMode(Qt.TextElideMode.ElideRight)
 
         # Graph delegate for painting the DAG lane visualization
         self._graph_delegate = GraphDelegate(parent=self)
@@ -221,21 +227,19 @@ class HistoryView(QWidget):
         self._loading_more = False
         self._loading_label.hide()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._stretch_description_column()
-
-    def _stretch_description_column(self):
-        """Give the Description column all remaining horizontal space."""
-        header = self._table.horizontalHeader()
-        total = self._table.viewport().width()
-        used = sum(
-            header.sectionSize(c)
-            for c in range(header.count())
-            if c != COL_GRAPH
-        )
-        desc_width = max(total - used, 200)
-        header.resizeSection(COL_GRAPH, desc_width)
+    def _default_column_widths(self) -> dict[int, int]:
+        """Initial widths for the fixed columns, from the table font."""
+        fm = self._table.fontMetrics()
+        pad = 20  # cell margins + a little air
+        return {
+            COL_AUTHOR: fm.horizontalAdvance("M" * 13) + pad,
+            # Widest relative/short date form, e.g. "Sep 30, 2026".
+            COL_DATE: max(
+                fm.horizontalAdvance("Sep 30, 2026"),
+                fm.horizontalAdvance("59 minutes ago"),
+            ) + pad,
+            COL_SHA: fm.horizontalAdvance("0000000") + pad,
+        }
 
     def select_commit_by_oid(self, oid: str) -> bool:
         """Select and scroll to a commit by its OID. Returns True if found."""

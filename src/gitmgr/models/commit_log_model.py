@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 
 from gitmgr.core.datatypes import CommitInfo
+from gitmgr.utils.dates import format_full, format_relative
 
 # Column definitions
 COLUMNS = ["Description", "Author", "Date", "SHA"]
@@ -87,7 +88,7 @@ class CommitLogModel(QAbstractTableModel):
             if col == COL_AUTHOR:
                 return commit.author_name
             if col == COL_DATE:
-                return commit.author_date.strftime("%Y-%m-%d %H:%M")
+                return format_relative(commit.author_date)
             if col == COL_SHA:
                 return commit.short_oid
 
@@ -96,6 +97,10 @@ class CommitLogModel(QAbstractTableModel):
                 return commit.message
             if col == COL_SHA:
                 return commit.oid
+            if col == COL_DATE:
+                return format_full(commit.author_date)
+            if col == COL_AUTHOR:
+                return f"{commit.author_name} <{commit.author_email}>"
 
         if role == CommitLogRole.CommitInfoRole:
             return commit

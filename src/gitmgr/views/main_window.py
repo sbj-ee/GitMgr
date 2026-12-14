@@ -1,6 +1,7 @@
 """Main application window."""
 
 import os
+import sys
 from typing import Optional
 
 import pygit2
@@ -556,6 +557,12 @@ class MainWindow(QMainWindow):
     def _setup_menus(self):
         """Create the menu bar."""
         menubar = self.menuBar()
+        # Draw the menu bar inside the window except on macOS. On Linux,
+        # Qt hands menus to any global-menu service that is registered
+        # (e.g. GNOME's Fildem extension); under Wayland those often show
+        # nothing, leaving the app with no menus and menu shortcuts that
+        # may not fire.
+        menubar.setNativeMenuBar(sys.platform == "darwin")
 
         # File menu
         file_menu = menubar.addMenu("&File")

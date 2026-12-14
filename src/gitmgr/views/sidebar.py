@@ -25,6 +25,7 @@ from gitmgr.delegates.sidebar_delegate import (
     BEHIND_ROLE,
     SidebarBranchDelegate,
 )
+from gitmgr.utils.icons import ui_icon
 
 
 class _BranchDropTree(QTreeWidget):
@@ -150,8 +151,9 @@ class Sidebar(QWidget):
         self._tree.setItemDelegate(SidebarBranchDelegate(self._tree))
         layout.addWidget(self._tree)
 
-        # Create top-level sections with Unicode icons
-        self._workspace_item = QTreeWidgetItem(self._tree, ["\u25A0 WORKSPACE"])
+        # Create top-level sections (icons follow the theme palette)
+        self._workspace_item = QTreeWidgetItem(self._tree, ["WORKSPACE"])
+        self._workspace_item.setIcon(0, ui_icon("workspace"))
         self._workspace_item.setFlags(
             self._workspace_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
@@ -169,7 +171,8 @@ class Sidebar(QWidget):
         self._pr_item = QTreeWidgetItem(self._workspace_item, ["Pull Requests"])
         self._pr_item.setData(0, Qt.ItemDataRole.UserRole, "pull_requests")
 
-        self._branches_item = QTreeWidgetItem(self._tree, ["\u2387 BRANCHES"])
+        self._branches_item = QTreeWidgetItem(self._tree, ["BRANCHES"])
+        self._branches_item.setIcon(0, ui_icon("branch"))
         self._branches_item.setFlags(
             self._branches_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
@@ -178,31 +181,36 @@ class Sidebar(QWidget):
         self._local_item = QTreeWidgetItem(self._branches_item, ["Local"])
         self._remote_branches_item = QTreeWidgetItem(self._branches_item, ["Remote"])
 
-        self._tags_item = QTreeWidgetItem(self._tree, ["\u2691 TAGS"])
+        self._tags_item = QTreeWidgetItem(self._tree, ["TAGS"])
+        self._tags_item.setIcon(0, ui_icon("tag"))
         self._tags_item.setFlags(
             self._tags_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._tags_item.setFont(0, font)
 
-        self._stashes_item = QTreeWidgetItem(self._tree, ["\u2630 STASHES"])
+        self._stashes_item = QTreeWidgetItem(self._tree, ["STASHES"])
+        self._stashes_item.setIcon(0, ui_icon("stash"))
         self._stashes_item.setFlags(
             self._stashes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._stashes_item.setFont(0, font)
 
-        self._worktrees_item = QTreeWidgetItem(self._tree, ["\u2394 WORKTREES"])
+        self._worktrees_item = QTreeWidgetItem(self._tree, ["WORKTREES"])
+        self._worktrees_item.setIcon(0, ui_icon("worktree"))
         self._worktrees_item.setFlags(
             self._worktrees_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._worktrees_item.setFont(0, font)
 
-        self._remotes_item = QTreeWidgetItem(self._tree, ["\u2601 REMOTES"])
+        self._remotes_item = QTreeWidgetItem(self._tree, ["REMOTES"])
+        self._remotes_item.setIcon(0, ui_icon("remote"))
         self._remotes_item.setFlags(
             self._remotes_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )
         self._remotes_item.setFont(0, font)
 
-        self._submodules_item = QTreeWidgetItem(self._tree, ["\u2B22 SUBMODULES"])
+        self._submodules_item = QTreeWidgetItem(self._tree, ["SUBMODULES"])
+        self._submodules_item.setIcon(0, ui_icon("submodule"))
         self._submodules_item.setFlags(
             self._submodules_item.flags() & ~Qt.ItemFlag.ItemIsSelectable
         )

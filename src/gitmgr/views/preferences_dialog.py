@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 
-from PySide6.QtCore import Signal, Slot
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QTableWidget,
@@ -62,7 +64,16 @@ class PreferencesDialog(QDialog):
 
         self._general_tab = _GeneralTab(self._settings, self)
         self._general_tab.setting_changed.connect(self.settings_changed.emit)
-        tabs.addTab(self._general_tab, "General")
+        # Scrolls when the window is shorter than the settings, instead of
+        # squeezing rows on top of each other.
+        general_scroll = QScrollArea()
+        general_scroll.setWidget(self._general_tab)
+        general_scroll.setWidgetResizable(True)
+        general_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        general_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        tabs.addTab(general_scroll, "General")
 
         self._accounts_tab = CredentialsWidget(self)
         tabs.addTab(self._accounts_tab, "Accounts")
@@ -88,6 +99,43 @@ class PreferencesDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         btn_layout.addWidget(close_btn)
         layout.addLayout(btn_layout)
+        self._fit_to_screen()
+
+    def _fit_to_screen(self):
+        """Open tall enough to show every General setting, if the screen
+        allows; otherwise the tab scrolls."""
+        chrome = self.sizeHint().height() - self._general_tab.sizeHint().height()
+        wanted = self._general_tab.sizeHint().height() + max(chrome, 0) + 8
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            wanted = min(wanted, int(screen.availableGeometry().height() * 0.9))
+        self.resize(max(self.minimumWidth(), 640), max(wanted, self.minimumHeight()))
+
+
+def _fit_buttons_to_text(buttons: list[QPushButton]) -> None:
+    """Give buttons one width that fits the widest label in the current
+    font, instead of fixed pixel widths that clip on larger fonts."""
+    if not buttons:
+        return
+    width = max(b.sizeHint().width() for b in buttons)
+    for b in buttons:
+        b.setFixedWidth(width)
+
+
+def _align_form_labels(forms: list[QFormLayout]) -> None:
+    """Make every form's label column the same width so fields line up
+    across sections."""
+    labels = []
+    for form in forms:
+        for row in range(form.rowCount()):
+            item = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+            if item is not None and item.widget() is not None:
+                labels.append(item.widget())
+    if not labels:
+        return
+    width = max(lbl.sizeHint().width() for lbl in labels)
+    for lbl in labels:
+        lbl.setMinimumWidth(width)
 
 
 class _GeneralTab(QWidget):
@@ -103,7 +151,10 @@ class _GeneralTab(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
 
-        form = QFormLayout()
+        # Every section is a group with its own form; their label columns
+        # are made the same width afterwards so all fields line up.
+        general_group = QGroupBox("Appearance && Behavior")
+        form = QFormLayout(general_group)
 
         # Theme
         self._theme_combo = QComboBox()
@@ -144,11 +195,12 @@ class _GeneralTab(QWidget):
         self._stash_check.toggled.connect(self._on_stash_changed)
         form.addRow("Auto-stash:", self._stash_check)
 
-        layout.addLayout(form)
+        layout.addWidget(general_group)
 
         # External tools section
         tools_group = QGroupBox("External Tools")
         tools_form = QFormLayout(tools_group)
+        self._tool_buttons: list[QPushButton] = []
 
         self._diff_tool_combo = QComboBox()
         self._diff_tool_combo.setEditable(True)
@@ -192,12 +244,14 @@ class _GeneralTab(QWidget):
         self._editor_edit.setText(self._settings.external_editor)
         self._editor_edit.textChanged.connect(self._on_editor_changed)
         detect_btn = QPushButton("Detect")
-        detect_btn.setFixedWidth(60)
         detect_btn.clicked.connect(self._on_detect_editor)
+        self._tool_buttons.append(detect_btn)
         editor_row = QHBoxLayout()
+        editor_row.setContentsMargins(0, 0, 0, 0)
         editor_row.addWidget(self._editor_edit)
         editor_row.addWidget(detect_btn)
         tools_form.addRow("Editor:", editor_row)
+        _fit_buttons_to_text(self._tool_buttons)
 
         layout.addWidget(tools_group)
 
@@ -233,7 +287,7 @@ class _GeneralTab(QWidget):
         self._gpg_check = QCheckBox("Sign commits with GPG")
         self._gpg_check.setChecked(self._settings.gpg_sign_commits)
         self._gpg_check.toggled.connect(self._on_gpg_toggled)
-        commit_form.addRow("", self._gpg_check)
+        commit_form.addRow(QLabel(), self._gpg_check)
 
         self._gpg_key_edit = QLineEdit()
         self._gpg_key_edit.setPlaceholderText("GPG Key ID")
@@ -267,15 +321,17 @@ class _GeneralTab(QWidget):
         self._confirm_check = QCheckBox("Confirm destructive operations")
         self._confirm_check.setChecked(self._settings.confirm_destructive_ops)
         self._confirm_check.toggled.connect(self._on_confirm_changed)
-        safety_form.addRow("", self._confirm_check)
+        safety_form.addRow(QLabel(), self._confirm_check)
         layout.addWidget(safety_group)
 
         layout.addStretch()
+        _align_form_labels([form, tools_form, pull_form, commit_form,
+                            stale_form, safety_form])
 
     def _make_tool_row(self, combo: QComboBox) -> QWidget:
-        browse_btn = QPushButton("Browse...")
-        browse_btn.setFixedWidth(72)
+        browse_btn = QPushButton("Browse\u2026")
         browse_btn.clicked.connect(lambda: self._browse_tool(combo))
+        self._tool_buttons.append(browse_btn)
         row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(combo)
@@ -705,7 +761,7 @@ class _TemplatesTab(QWidget):
         self._table.horizontalHeader().setStretchLastSection(True)
         self._table.verticalHeader().hide()
         self._table.currentCellChanged.connect(self._on_selection_changed)
-        layout.addWidget(self._table)
+        layout.addWidget(self._table, 1)
 
         # Name + content editor
         form = QFormLayout()

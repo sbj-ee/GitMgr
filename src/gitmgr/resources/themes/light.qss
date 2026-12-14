@@ -182,6 +182,13 @@ QLineEdit {
     min-height: 20px;
 }
 
+/* Number boxes: only the height, to match line edits and combo boxes.
+   Setting a border or background would make Qt stop drawing the native
+   up/down arrows. */
+QSpinBox, QDoubleSpinBox {
+    min-height: 22px;
+}
+
 QLineEdit:focus {
     border-color: #0366d6;
 }

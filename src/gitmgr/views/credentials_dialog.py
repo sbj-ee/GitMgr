@@ -52,6 +52,7 @@ class CredentialsWidget(QWidget):
 
         self._status_label = QLabel("")
         self._status_label.setTextFormat(Qt.TextFormat.RichText)
+        self._status_label.setWordWrap(True)
         layout.addWidget(self._status_label)
 
         # Credentials section
@@ -86,6 +87,8 @@ class CredentialsWidget(QWidget):
         btn_layout.addWidget(self._remove_btn)
 
         layout.addLayout(btn_layout)
+        # Spare height goes below the sections, not inside them.
+        layout.addStretch(1)
 
     @Slot()
     def _check_existing(self):

@@ -328,7 +328,7 @@ def test_https_latest_release_and_404(server):
     routes["/latest"] = (200, {}, release_json())
     assert upd.parse_release_json(
         uf.HttpsTransport(api_url=base + "/latest").latest_release_json()).tag == TAG
-    with pytest.raises(uf.UpdateError, match="private"):
+    with pytest.raises(uf.UpdateError, match="couldn't find GitMgr's latest release"):
         uf.HttpsTransport(api_url=base + "/missing").latest_release_json()
 
 

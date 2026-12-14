@@ -122,6 +122,8 @@ class UpdateManager(QObject):
         release: upd.ReleaseInfo = result["release"]
         self._transport = result["transport"]
         cur = self._current
+        logger.info("Update check via {}: latest {}, running {}",
+                    getattr(self._transport, "label", "?"), release.tag, cur.raw)
         if not cur.valid:
             logger.info("Update check: running version {!r} is not a release", cur.raw)
             if manual:
@@ -132,6 +134,8 @@ class UpdateManager(QObject):
                            f"The latest release is GitMgr {release.version_string}.")
             return
         if upd.should_offer(release, cur, self._settings.update_skipped_version, manual):
+            logger.info("Offering GitMgr {} ({})", release.version_string,
+                        "install" if self._install.can_install else "notify only")
             self._show_dialog(release, parent)
             return
         if manual:

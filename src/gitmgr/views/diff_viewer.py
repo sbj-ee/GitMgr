@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
-from gitmgr.syntax.code_highlighter import syntax_highlight_line
+from gitmgr.syntax.code_highlighter import syntax_highlight_line, syntax_highlight_lines
 from gitmgr.syntax.diff_highlighter import DiffHighlighter
 from gitmgr.utils.constants import mono_font
 from gitmgr.utils.theme import get_theme_colors, is_dark_theme
@@ -287,6 +287,13 @@ class HunkWidget(QWidget):
         font = _mono_font()
         groups = _pair_changed_lines(hunk.lines)
 
+        if read_only and not word_wrap:
+            # Fast path: no per-line checkboxes are needed, so render the
+            # whole hunk as three text columns instead of ~5 widgets per
+            # line (large commits took about a second to show).
+            self._build_read_only_body(groups, font, layout)
+            return
+
         # Build a line_index lookup for original positions
         line_map = {id(line): i for i, line in enumerate(hunk.lines)}
 
@@ -356,6 +363,112 @@ class HunkWidget(QWidget):
                         )
                         new_ln += 1
                         layout.addWidget(row)
+
+    def _build_read_only_body(self, groups, font: QFont, layout: QVBoxLayout):
+        """Render a read-only hunk as old/new line-number columns plus one
+        rich-text code column.
+
+        All three columns are rich text with one block per line, built the
+        same way, so their rows line up exactly.
+        """
+        colors = get_theme_colors()
+        styles = {
+            "+": (colors["diff_add_bg"].name(), colors["diff_add_fg"].name()),
+            "-": (colors["diff_del_bg"].name(), colors["diff_del_fg"].name()),
+        }
+        ctx_fg = colors["diff_context_fg"].name()
+        dark = is_dark_theme()
+
+        old_col: list[str] = []
+        new_col: list[str] = []
+        code_col: list[str] = []
+        old_ln, new_ln = self._old_start, self._new_start
+
+        def run_html(contents: list[str]) -> tuple[list[str], bool]:
+            hl = syntax_highlight_lines(contents, self._file_path, dark)
+            if hl is not None:
+                return hl, True
+            return [html.escape(c) for c in contents], False
+
+        def add(origin: str, body_html: str, old: str, new: str, plain_ctx=False):
+            old_col.append(old or "&nbsp;")
+            new_col.append(new or "&nbsp;")
+            if origin in styles:
+                bg, fg = styles[origin]
+                style = f"background-color:{bg}; color:{fg};"
+            elif plain_ctx:
+                style = f"color:{ctx_fg};"
+            else:
+                style = ""
+            code_col.append(f"<div style='{style}'>{origin}{body_html}</div>")
+
+        for group in groups:
+            if group[0] == "context":
+                normal = [ln for ln in group[1] if ln.origin not in (">", "<")]
+                bodies, colored = run_html([ln.content.rstrip("\n") for ln in normal])
+                it = iter(bodies)
+                for line in group[1]:
+                    if line.origin in (">", "<"):
+                        add("", html.escape("\\ No newline at end of file"),
+                            "", "", plain_ctx=True)
+                        continue
+                    add(" ", next(it), str(old_ln), str(new_ln),
+                        plain_ctx=not colored)
+                    old_ln += 1
+                    new_ln += 1
+                continue
+
+            # Same order as the editable view: paired -/+ lines interleaved
+            # (with word-level highlighting), then any unpaired remainder.
+            dels, adds = group[1], group[2]
+            n_pairs = min(len(dels), len(adds))
+            del_rest, _ = run_html([d.content.rstrip("\n") for d in dels[n_pairs:]])
+            add_rest, _ = run_html([a.content.rstrip("\n") for a in adds[n_pairs:]])
+            for j in range(max(len(dels), len(adds))):
+                if j < n_pairs:
+                    old_html, new_html = _compute_word_diff(
+                        dels[j].content.rstrip("\n"), adds[j].content.rstrip("\n"),
+                    )
+                    add("-", old_html, str(old_ln), "")
+                    old_ln += 1
+                    add("+", new_html, "", str(new_ln))
+                    new_ln += 1
+                elif j < len(dels):
+                    add("-", del_rest[j - n_pairs], str(old_ln), "")
+                    old_ln += 1
+                else:
+                    add("+", add_rest[j - n_pairs], "", str(new_ln))
+                    new_ln += 1
+
+        def column(rows: list[str], align: str) -> QLabel:
+            label = QLabel(
+                "<div style='white-space:pre;'>"
+                + "".join(
+                    r if r.startswith("<div") else
+                    f"<div style='text-align:{align};'>{r}</div>"
+                    for r in rows
+                )
+                + "</div>"
+            )
+            label.setFont(font)
+            label.setTextFormat(Qt.TextFormat.RichText)
+            label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+            return label
+
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        for col in (old_col, new_col):
+            lbl = column(col, "right")
+            lbl.setFixedWidth(40)
+            lbl.setStyleSheet("color: #8b949e; padding: 0 2px;")
+            body.addWidget(lbl, alignment=Qt.AlignmentFlag.AlignTop)
+        code = column(code_col, "left")
+        code.setStyleSheet("padding: 0 4px;")
+        code.setTextInteractionFlags(_content_label_flags())
+        self._code_label = code
+        body.addWidget(code, stretch=1, alignment=Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(body)
 
     @staticmethod
     def _make_ln_label(text: str, font: QFont) -> QLabel:

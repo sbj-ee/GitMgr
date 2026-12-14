@@ -68,3 +68,46 @@ def syntax_highlight_line(
         return result
     except Exception:
         return None
+
+
+@lru_cache(maxsize=256)
+def _get_block_lexer(filename: str):
+    """Lexer for multi-line runs: keeps leading/trailing blank lines so
+    the output splits back into exactly one entry per input line."""
+    if not HAS_PYGMENTS:
+        return None
+    try:
+        return get_lexer_for_filename(filename, stripnl=False, stripall=False)
+    except ClassNotFound:
+        return None
+
+
+def syntax_highlight_lines(
+    lines: list[str], file_path: str, dark_mode: bool = False,
+) -> list[str] | None:
+    """Syntax-highlight a run of consecutive lines in one pass.
+
+    Much faster than one syntax_highlight_line() call per line, and
+    multi-line constructs (strings, comments) are colored correctly within
+    the run. Pygments' HTML formatter closes and reopens spans at each
+    newline, so every returned entry is self-contained HTML.
+
+    Returns one HTML string per input line, or None when highlighting is
+    unavailable (caller should fall back to escaped plain text).
+    """
+    if not HAS_PYGMENTS or not lines or not file_path:
+        return None
+    lexer = _get_block_lexer(file_path)
+    if lexer is None:
+        return None
+    formatter = _FORMATTER_DARK if dark_mode else _FORMATTER_LIGHT
+    try:
+        result = _highlight("\n".join(lines) + "\n", lexer, formatter)
+    except Exception:
+        return None
+    out = result.split("\n")
+    if out and out[-1] == "":
+        out.pop()
+    if len(out) != len(lines):
+        return None  # Unexpected shape: let the caller fall back
+    return out

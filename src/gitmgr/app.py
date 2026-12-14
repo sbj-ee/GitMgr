@@ -7,7 +7,7 @@ from loguru import logger
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
-from gitmgr.constants import APP_NAME, ORG_NAME
+from gitmgr.constants import APP_NAME, APP_VERSION, DESKTOP_FILE_ID, ORG_NAME
 
 
 class GitMgrApp:
@@ -77,6 +77,19 @@ def _set_macos_process_name(name: str):
         pass
 
 
+def configure_app_identity(app: QApplication) -> None:
+    """Set the names the desktop uses to identify GitMgr.
+
+    Must run before any window is created. Under Wayland, GNOME and KDE
+    ignore QWindow icons and look up the icon through the desktop entry
+    whose name matches the app ID; without setDesktopFileName() the app ID
+    is the interpreter ("python3") and the dock shows a generic icon.
+    """
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(ORG_NAME)
+    app.setDesktopFileName(DESKTOP_FILE_ID)
+
+
 def setup_logging():
     """Configure loguru for the application."""
     logger.remove()
@@ -97,7 +110,7 @@ def main():
     parser.add_argument("repo", nargs="?", default=None,
                         help="Path to Git repository to open")
     parser.add_argument("--version", action="version",
-                        version=f"%(prog)s {APP_NAME}")
+                        version=f"{APP_NAME} {APP_VERSION}")
     args, qt_args = parser.parse_known_args()
 
     # Set macOS menu bar name (must be before QApplication)
@@ -109,8 +122,7 @@ def main():
     )
 
     app = QApplication(["gitmgr"] + qt_args)
-    app.setApplicationName(APP_NAME)
-    app.setOrganizationName(ORG_NAME)
+    configure_app_identity(app)
 
     from gitmgr.constants import UI_FONT_SIZE
     from PySide6.QtGui import QFont

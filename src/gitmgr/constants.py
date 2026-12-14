@@ -39,6 +39,9 @@ def split_version(version: str) -> tuple[str, str]:
 
 
 APP_NAME = "GitMgr"
+# Must match the installed desktop entry (packaging/linux/gitmgr.desktop).
+# Wayland compositors use it as the app ID to find the window's icon.
+DESKTOP_FILE_ID = "gitmgr"
 APP_VERSION = __version__  # full, e.g. "2.1.0-10-g5d24f03"
 APP_RELEASE, APP_BUILD = split_version(__version__)
 APP_DISPLAY_NAME = f"GitMgr {APP_RELEASE}"

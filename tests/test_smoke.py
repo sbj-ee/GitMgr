@@ -31,17 +31,20 @@ def _no_recent_repos(monkeypatch):
     monkeypatch.setattr(MainWindow, "_add_recent_repo", lambda self, path: None)
 
 
-def test_smoke_test_opens_repo(qapp, temp_repo, capsys, monkeypatch):
+def test_smoke_test_opens_repo(qapp, temp_repo, capsys, monkeypatch,
+                              discard_smoke_windows):
     from gitmgr.app import GitMgrApp
     from gitmgr.smoke import run_smoke_test
 
     monkeypatch.setattr("sys.excepthook", __import__("sys").__excepthook__)
     mgr = GitMgrApp()
+    discard_smoke_windows.append(mgr)
     assert run_smoke_test(qapp, mgr, temp_repo) == 0
     assert "SMOKE TEST OK" in capsys.readouterr().out
 
 
-def test_smoke_test_fails_on_missing_repo(qapp, tmp_path, monkeypatch):
+def test_smoke_test_fails_on_missing_repo(qapp, tmp_path, monkeypatch,
+                                         discard_smoke_windows):
     from unittest import mock
 
     from gitmgr.app import GitMgrApp
@@ -49,6 +52,28 @@ def test_smoke_test_fails_on_missing_repo(qapp, tmp_path, monkeypatch):
 
     monkeypatch.setattr("sys.excepthook", __import__("sys").__excepthook__)
     mgr = GitMgrApp()
+    discard_smoke_windows.append(mgr)
     # open_repository shows a modal warning for non-repos; stub it out.
     with mock.patch("gitmgr.views.main_window.QMessageBox.warning"):
         assert run_smoke_test(qapp, mgr, str(tmp_path / "nope")) == 1
+
+
+@pytest.fixture
+def discard_smoke_windows(qapp):
+    """run_smoke_test leaves its main window open on purpose (closing it would
+    save the session's open tabs to QSettings). In-process that window stays
+    alive and visible, and a later QApplication.closeAllWindows() (the
+    updater's restart) would close it and persist the smoke repo in
+    open_tabs, so later MainWindow tests would restore it. Destroy the
+    windows without closeEvent instead.
+    """
+    managers = []
+    yield managers
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    for mgr in managers:
+        for window in list(mgr._windows):
+            window.hide()
+            window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()

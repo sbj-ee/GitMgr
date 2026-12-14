@@ -35,7 +35,12 @@ class CommitDiffWorker(BaseWorker):
 
     def _execute(self):
         repo = pygit2.Repository(self._repo_path)
-        engine = DiffEngine(repo, diff_algorithm=SettingsManager().diff_algorithm)
+        settings = SettingsManager()
+        engine = DiffEngine(
+            repo,
+            diff_algorithm=settings.diff_algorithm,
+            max_file_bytes=settings.max_diff_file_size_kb * 1024,
+        )
         diffs = engine.diff_commit(
             self._oid,
             context_lines=self._context_lines,

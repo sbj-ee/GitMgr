@@ -5,6 +5,7 @@ Returns DiffFileInfo/DiffHunkInfo/DiffLineInfo dataclasses.
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 
 import pygit2
@@ -31,6 +32,42 @@ _DELTA_STATUS_MAP = {
 }
 
 
+# Files over this size are listed but not diffed line by line; generating
+# and showing a patch for a multi-megabyte file takes seconds.
+DEFAULT_MAX_DIFF_BYTES = 1024 * 1024
+
+# Formats that are binary even when libgit2's check (a NUL byte near the
+# start) misses it: PDFs, for example, often begin with plain ASCII and were
+# diffed as hundreds of thousands of "text" lines.
+BINARY_EXTENSIONS = frozenset({
+    # documents
+    "pdf", "epub", "mobi", "azw", "azw3", "doc", "docx", "xls", "xlsx",
+    "ppt", "pptx", "odt", "ods", "odp", "odg", "pages", "numbers", "key",
+    # archives and packages
+    "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "jar", "war",
+    "whl", "deb", "rpm", "apk", "dmg", "iso", "pkg",
+    # images (SVG is text and stays diffable)
+    "png", "jpg", "jpeg", "gif", "bmp", "ico", "icns", "webp", "tif", "tiff",
+    "psd", "heic", "avif", "raw", "cr2", "nef",
+    # audio and video
+    "mp3", "wav", "flac", "ogg", "m4a", "aac", "mp4", "m4v", "mov", "avi",
+    "mkv", "webm",
+    # fonts
+    "ttf", "otf", "woff", "woff2", "eot",
+    # compiled code and databases
+    "exe", "dll", "so", "dylib", "o", "a", "lib", "class", "pyc", "pyo",
+    "wasm", "sqlite", "sqlite3", "db",
+})
+
+
+def has_binary_extension(path: str | None) -> bool:
+    """True if the path's extension names a known binary format."""
+    if not path:
+        return False
+    _root, ext = os.path.splitext(path)
+    return ext[1:].lower() in BINARY_EXTENSIONS
+
+
 _DIFF_ALGORITHM_FLAGS = {
     "patience": pygit2.GIT_DIFF_PATIENCE,
     "minimal": pygit2.GIT_DIFF_MINIMAL,
@@ -40,9 +77,16 @@ _DIFF_ALGORITHM_FLAGS = {
 class DiffEngine:
     """Computes diffs between various git trees/index/workdir."""
 
-    def __init__(self, repo: pygit2.Repository, diff_algorithm: str = "myers"):
+    def __init__(
+        self,
+        repo: pygit2.Repository,
+        diff_algorithm: str = "myers",
+        max_file_bytes: int | None = DEFAULT_MAX_DIFF_BYTES,
+    ):
         self._repo = repo
         self._algorithm = diff_algorithm
+        # None or <= 0 disables the size limit.
+        self._max_file_bytes = max_file_bytes if max_file_bytes and max_file_bytes > 0 else None
 
     def _algo_flags(self) -> int:
         """Return pygit2 diff flags for the configured algorithm."""
@@ -179,28 +223,76 @@ class DiffEngine:
                 return d
         return None
 
+    def _side_size(self, diff_file) -> int:
+        """Size in bytes of one side of a delta, without loading the blob."""
+        if diff_file is None or not diff_file.path:
+            return 0
+        if diff_file.size:
+            return diff_file.size
+        oid = diff_file.id
+        if oid is not None and not oid.raw == b"\0" * len(oid.raw):
+            try:
+                return self._repo.odb.read_header(oid)[1]
+            except (KeyError, ValueError, pygit2.GitError):
+                pass
+        workdir = self._repo.workdir
+        if workdir:  # Working-tree side that has not been hashed yet
+            try:
+                return os.path.getsize(os.path.join(workdir, diff_file.path))
+            except OSError:
+                pass
+        return 0
+
     def _diff_to_file_infos(self, diff: pygit2.Diff) -> list[DiffFileInfo]:
-        """Convert a pygit2 Diff into a list of DiffFileInfo."""
+        """Convert a pygit2 Diff into a list of DiffFileInfo.
+
+        Known binary formats and files over the size limit are listed
+        without generating a patch, which is what made such commits slow.
+        """
         files = []
-        for patch in diff:
+        for index, delta in enumerate(diff.deltas):
+            status = _DELTA_STATUS_MAP.get(delta.status, FileStatus.MODIFIED)
+            old_path = delta.old_file.path
+            new_path = delta.new_file.path
+
+            if has_binary_extension(new_path or old_path):
+                files.append(DiffFileInfo(
+                    old_path=old_path, new_path=new_path, status=status,
+                    is_binary=True,
+                ))
+                continue
+
+            if self._max_file_bytes is not None:
+                size = max(self._side_size(delta.old_file),
+                           self._side_size(delta.new_file))
+                if size > self._max_file_bytes:
+                    logger.debug(f"Skipping diff of {new_path}: {size} bytes")
+                    files.append(DiffFileInfo(
+                        old_path=old_path, new_path=new_path, status=status,
+                        is_too_large=True, size=size,
+                    ))
+                    continue
+
+            patch = diff[index]
+            if patch is None:  # Unmodified entry; nothing to show
+                files.append(DiffFileInfo(
+                    old_path=old_path, new_path=new_path, status=status,
+                ))
+                continue
             delta = patch.delta
-            status = _DELTA_STATUS_MAP.get(
-                delta.status, FileStatus.MODIFIED
-            )
 
             hunks = []
             if not delta.is_binary:
                 for hunk in patch.hunks:
-                    lines = []
-                    for line in hunk.lines:
-                        lines.append(
-                            DiffLineInfo(
-                                origin=line.origin,
-                                content=line.content,
-                                old_lineno=line.old_lineno,
-                                new_lineno=line.new_lineno,
-                            )
+                    lines = [
+                        DiffLineInfo(
+                            origin=line.origin,
+                            content=line.content,
+                            old_lineno=line.old_lineno,
+                            new_lineno=line.new_lineno,
                         )
+                        for line in hunk.lines
+                    ]
                     hunks.append(
                         DiffHunkInfo(
                             header=hunk.header.rstrip("\n"),

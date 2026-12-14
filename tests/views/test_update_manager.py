@@ -253,3 +253,28 @@ def test_launch_starts_a_detached_process(tmp_path):
             break
         time.sleep(0.1)
     assert marker.read_text().strip() == "1"
+
+
+def test_check_survives_its_window_closing(qtbot):
+    import threading
+
+    from PySide6.QtWidgets import QWidget
+
+    gate = threading.Event()
+
+    class Slow(FakeTransport):
+        def latest_release_json(self):
+            gate.wait(5)
+            return super().latest_release_json()
+
+    parent = QWidget()
+    destroyed = []
+    parent.destroyed.connect(lambda: destroyed.append(True))
+    m = _manager(Slow({}, release=release_json()))
+    m.check(parent, manual=False)
+    parent.deleteLater()
+    qtbot.waitUntil(lambda: bool(destroyed), timeout=5000)
+    gate.set()
+    qtbot.waitUntil(lambda: not m.checking, timeout=5000)
+    assert m.dialog is not None and m.dialog.parent() is None
+    qtbot.addWidget(m.dialog)

@@ -18,6 +18,7 @@ from loguru import logger
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from shiboken6 import isValid
 
 from gitmgr.constants import APP_NAME, APP_VERSION
 from gitmgr.core import update as upd
@@ -28,6 +29,11 @@ from gitmgr.workers.update_worker import UpdateCheckWorker, UpdateInstallWorker
 STARTUP_CHECK_DELAY_MS = 5000
 # Set to 1 to turn off the automatic check (CI, screenshots, packaging).
 DISABLE_ENV = "GITMGR_DISABLE_UPDATE_CHECK"
+
+
+def _live(widget):
+    """The window a check started from may be closed by the time it answers."""
+    return widget if widget is not None and isValid(widget) else None
 
 
 class UpdateManager(QObject):
@@ -90,7 +96,7 @@ class UpdateManager(QObject):
             return None
 
     def check(self, parent: QWidget | None = None, manual: bool = True) -> None:
-        if self.dialog is not None and self.dialog.isVisible():
+        if self.dialog is not None and isValid(self.dialog) and self.dialog.isVisible():
             if manual:
                 self.dialog.raise_()
                 self.dialog.activateWindow()
@@ -110,6 +116,7 @@ class UpdateManager(QObject):
 
     def _on_check_failed(self, message: str, parent, manual: bool):
         self._check_worker = None
+        parent = _live(parent)
         self._record_automatic_check(manual)
         logger.info("Update check failed: {}", message)
         if manual:
@@ -118,6 +125,7 @@ class UpdateManager(QObject):
 
     def _on_checked(self, result: dict, parent, manual: bool):
         self._check_worker = None
+        parent = _live(parent)
         self._record_automatic_check(manual)
         release: upd.ReleaseInfo = result["release"]
         self._transport = result["transport"]
@@ -156,6 +164,8 @@ class UpdateManager(QObject):
 
     def _show_dialog(self, release: upd.ReleaseInfo, parent):
         self._release = release
+        if self.dialog is not None and isValid(self.dialog):
+            self.dialog.deleteLater()
         dlg = UpdateDialog(release, self._current, self._install, parent)
         dlg.install_requested.connect(self._start_install)
         dlg.open_page_requested.connect(self._open_release_page)

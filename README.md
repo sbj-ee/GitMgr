@@ -2,7 +2,7 @@
 
 A cross-platform Git repository manager for macOS and Linux, inspired by [Git Tower](https://www.git-tower.com/). Built with PySide6 (Qt6) and pygit2 (libgit2 bindings).
 
-![GitMgr main window showing the working copy, sidebar, and diff panel](docs/screenshots/main-window.png)
+![GitMgr main window: commit history with branch graph, sidebar, and a selected commit's details and diff](docs/screenshots/main-window.png)
 
 ## Features
 

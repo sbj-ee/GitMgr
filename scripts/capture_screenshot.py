@@ -34,7 +34,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--commit", default="",
                         help="commit (SHA prefix) to select on History; "
                              "default: the newest commit that changes code")
-    parser.add_argument("--size", default="1400x850", help="WIDTHxHEIGHT")
+    parser.add_argument("--size", default="1600x900", help="WIDTHxHEIGHT")
     parser.add_argument("--out", default=DEFAULT_OUTPUT)
     parser.add_argument("--onscreen", action="store_true",
                         help="render with the normal platform plugin")

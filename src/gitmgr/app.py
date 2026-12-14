@@ -149,6 +149,10 @@ def main():
 
     app.lastWindowClosed.connect(app.quit)
 
+    # Automatic update check (at most once a day; Preferences ▸ General).
+    from gitmgr.views.update_manager import get_update_manager
+    get_update_manager().schedule_startup_check(window)
+
     sys.exit(app.exec())
 
 

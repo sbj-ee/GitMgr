@@ -32,6 +32,9 @@ datas += copy_metadata("PySide6")
 binaries = collect_dynamic_libs("pygit2")
 
 hiddenimports = collect_submodules("pygit2")
+# Update signature checks (core/minisign.py): PyNaCl and its libsodium.
+hiddenimports += collect_submodules("nacl")
+binaries += collect_dynamic_libs("nacl")
 hiddenimports += [
     "gitmgr._version",  # written by setuptools-scm during pip install
     "_cffi_backend",

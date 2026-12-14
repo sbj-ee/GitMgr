@@ -296,3 +296,31 @@ class SettingsManager:
     @confirm_destructive_ops.setter
     def confirm_destructive_ops(self, confirm: bool):
         self._settings.setValue("safety/confirm_destructive", confirm)
+
+    # ── Updates (Help ▸ Check for Updates) ──
+
+    @property
+    def check_updates_automatically(self) -> bool:
+        return self._settings.value("updates/auto_check", True, type=bool)
+
+    @check_updates_automatically.setter
+    def check_updates_automatically(self, enabled: bool):
+        self._settings.setValue("updates/auto_check", enabled)
+
+    @property
+    def update_last_check(self) -> str:
+        """ISO 8601 UTC time of the last automatic check, or empty."""
+        return str(self._settings.value("updates/last_check", "") or "")
+
+    @update_last_check.setter
+    def update_last_check(self, iso: str):
+        self._settings.setValue("updates/last_check", iso)
+
+    @property
+    def update_skipped_version(self) -> str:
+        """Tag the user chose to skip ("Skip This Version"), or empty."""
+        return str(self._settings.value("updates/skipped_version", "") or "")
+
+    @update_skipped_version.setter
+    def update_skipped_version(self, tag: str):
+        self._settings.setValue("updates/skipped_version", tag)

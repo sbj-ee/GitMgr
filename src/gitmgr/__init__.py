@@ -28,7 +28,9 @@ def _version_from_checkout() -> str | None:
     if 'name = "gitmgr"' not in pyproject:
         return None
     try:
-        result = subprocess.run(
+        from gitmgr.core import subprocess_env
+
+        result = subprocess_env.run(
             ["git", "describe", "--tags", "--always"],
             capture_output=True, text=True, timeout=5, cwd=root,
         )

@@ -46,7 +46,7 @@ class TestAuthErrorDetection:
 
 class TestConnectionChecks:
     def test_ssh_success_message(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value.returncode = 1
             mock_run.return_value.stdout = ""
             mock_run.return_value.stderr = (
@@ -58,7 +58,7 @@ class TestConnectionChecks:
         assert "successfully authenticated" in message.lower()
 
     def test_git_remote_access_success(self):
-        with patch("gitmgr.core.credentials.subprocess.run") as mock_run:
+        with patch("gitmgr.core.credentials.subprocess_env.run") as mock_run:
             mock_run.return_value.returncode = 0
             mock_run.return_value.stdout = "abc123\tHEAD\n"
             mock_run.return_value.stderr = ""

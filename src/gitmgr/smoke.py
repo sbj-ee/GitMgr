@@ -31,6 +31,68 @@ def isolate_user_state() -> None:
     os.environ["HOME"] = root
 
 
+def check_external_tool_env() -> None:
+    """Launch a stub through the external-diff path and check its environment.
+
+    The stub records its environment. In a frozen bundle the child must not
+    see the bundle's _internal directory in LD_LIBRARY_PATH (that broke
+    system tools such as Meld). Raises on failure.
+    """
+    import time
+
+    from gitmgr.core import subprocess_env
+    from gitmgr.core.external_tools import launch_diff_tool
+
+    work = tempfile.mkdtemp(prefix="gitmgr-smoke-tool-")
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
+    dump = os.path.join(work, "child-env.txt")
+    stub = os.path.join(work, "stub-diff.sh")
+    with open(stub, "w") as f:
+        f.write("#!/bin/sh\nenv > '" + dump + "'\n")
+    os.chmod(stub, 0o755)
+
+    launched = launch_diff_tool(stub, b"old\n", b"new\n", file_name="smoke.txt")
+    deadline = time.time() + 20
+    while launched.proc.poll() is None and time.time() < deadline:
+        time.sleep(0.05)
+    rc = launched.proc.poll()
+    if rc != 0:
+        raise RuntimeError(
+            f"external diff stub did not run cleanly (exit {rc}): "
+            f"{launched.read_stderr_tail()}"
+        )
+    with open(dump) as f:
+        child = dict(
+            line.rstrip("\n").split("=", 1)
+            for line in f
+            if "=" in line
+        )
+    launched.cleanup()
+
+    child_llp = child.get("LD_LIBRARY_PATH", "")
+    frozen = subprocess_env.is_frozen()
+    bundle_dirs = [
+        os.path.realpath(d)
+        for d in (getattr(sys, "_MEIPASS", None), os.path.dirname(sys.executable))
+        if d
+    ]
+    if frozen:
+        for part in child_llp.split(os.pathsep):
+            real = os.path.realpath(part) if part else ""
+            if real and any(
+                real == b or real.startswith(b.rstrip(os.sep) + os.sep)
+                for b in bundle_dirs
+            ):
+                raise RuntimeError(
+                    "external tool inherited the bundle library path: "
+                    f"LD_LIBRARY_PATH={child_llp}"
+                )
+    logger.info(
+        "Smoke test: external tool env ok (frozen={}, child LD_LIBRARY_PATH={!r})",
+        frozen, child_llp,
+    )
+
+
 def run_smoke_test(app, mgr, repo_arg: str) -> int:
     """Create the main window, open *repo_arg*, process events.
 
@@ -71,6 +133,7 @@ def run_smoke_test(app, mgr, repo_arg: str) -> int:
             "Smoke test: state={} branch={} changed_files={}",
             state.name, branch, len(entries),
         )
+        check_external_tool_env()
         # Deliberately no window.close(): closing persists session state
         # (open tabs, geometry) to QSettings, and process exit is enough.
         app.processEvents()

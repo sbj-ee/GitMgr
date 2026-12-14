@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from gitmgr.core import subprocess_env
 import threading
 
 from loguru import logger
@@ -22,7 +23,7 @@ class WorktreeEngine:
         """List all worktrees."""
         with self._lock:
             try:
-                result = subprocess.run(
+                result = subprocess_env.run(
                     ["git", "worktree", "list", "--porcelain"],
                     cwd=self._repo_path,
                     capture_output=True,
@@ -111,7 +112,7 @@ class WorktreeEngine:
                 cmd.extend([path, branch])
 
             try:
-                result = subprocess.run(
+                result = subprocess_env.run(
                     cmd,
                     cwd=self._repo_path,
                     capture_output=True,
@@ -158,7 +159,7 @@ class WorktreeEngine:
             cmd.append(path)
 
             try:
-                result = subprocess.run(
+                result = subprocess_env.run(
                     cmd,
                     cwd=self._repo_path,
                     capture_output=True,
@@ -181,7 +182,7 @@ class WorktreeEngine:
         """
         with self._lock:
             try:
-                result = subprocess.run(
+                result = subprocess_env.run(
                     ["git", "worktree", "prune"],
                     cwd=self._repo_path,
                     capture_output=True,

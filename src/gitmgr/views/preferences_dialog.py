@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from gitmgr.core import subprocess_env
 
 from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
@@ -633,7 +634,7 @@ class _SSHKeysTab(QWidget):
             cmd.extend(["-C", comment])
 
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd, capture_output=True, text=True, timeout=30,
             )
             if result.returncode != 0:

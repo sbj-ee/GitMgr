@@ -51,7 +51,7 @@ class TestListPullRequests:
             },
         ])
         mock_result = MagicMock(returncode=0, stdout=mock_data)
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             prs = engine.list_pull_requests(state="open")
 
         assert len(prs) == 2
@@ -64,7 +64,7 @@ class TestListPullRequests:
 
     def test_list_empty(self, engine):
         mock_result = MagicMock(returncode=0, stdout="[]")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             prs = engine.list_pull_requests()
         assert prs == []
 
@@ -91,7 +91,7 @@ class TestCreatePullRequest:
         view_result = MagicMock(returncode=0, stdout=view_data)
 
         with patch(
-            "gitmgr.core.pullrequest_ops.subprocess.run",
+            "gitmgr.core.pullrequest_ops.subprocess_env.run",
             side_effect=[create_result, view_result],
         ):
             pr = engine.create_pull_request("New PR", body="Description", base="main")
@@ -106,7 +106,7 @@ class TestCreatePullRequest:
             stdout="",
             stderr="pull request already exists",
         )
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             with pytest.raises(PullRequestError, match="Failed to create PR"):
                 engine.create_pull_request("Dupe")
 
@@ -124,7 +124,7 @@ class TestGetPrForBranch:
             "isDraft": False,
         }])
         mock_result = MagicMock(returncode=0, stdout=mock_data)
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             pr = engine.get_pr_for_branch("feature")
 
         assert pr is not None
@@ -132,7 +132,7 @@ class TestGetPrForBranch:
 
     def test_not_found(self, engine):
         mock_result = MagicMock(returncode=0, stdout="[]")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             pr = engine.get_pr_for_branch("no-pr-branch")
         assert pr is None
 
@@ -140,7 +140,7 @@ class TestGetPrForBranch:
 class TestGhErrors:
     def test_gh_not_found_raises(self, engine):
         with patch(
-            "gitmgr.core.pullrequest_ops.subprocess.run",
+            "gitmgr.core.pullrequest_ops.subprocess_env.run",
             side_effect=FileNotFoundError("gh not found"),
         ):
             with pytest.raises(PullRequestError, match="gh CLI not found"):
@@ -148,7 +148,7 @@ class TestGhErrors:
 
     def test_gh_timeout_raises(self, engine):
         with patch(
-            "gitmgr.core.pullrequest_ops.subprocess.run",
+            "gitmgr.core.pullrequest_ops.subprocess_env.run",
             side_effect=subprocess.TimeoutExpired(cmd="gh", timeout=30),
         ):
             with pytest.raises(PullRequestError, match="timed out"):
@@ -183,7 +183,7 @@ class TestViewPullRequest:
             }],
         })
         mock_result = MagicMock(returncode=0, stdout=mock_data, stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result):
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result):
             details = engine.view_pull_request(42)
 
         assert details.number == 42
@@ -198,7 +198,7 @@ class TestViewPullRequest:
 class TestPullRequestActions:
     def test_merge_pull_request(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.merge_pull_request(42, merge_method="squash", delete_branch=True)
 
         cmd = run.call_args[0][0]
@@ -208,21 +208,21 @@ class TestPullRequestActions:
 
     def test_close_pull_request(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.close_pull_request(7)
 
         assert run.call_args[0][0] == ["gh", "pr", "close", "7"]
 
     def test_reopen_pull_request(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.reopen_pull_request(7)
 
         assert run.call_args[0][0] == ["gh", "pr", "reopen", "7"]
 
     def test_comment_on_pull_request(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.comment_on_pull_request(5, "Nice work")
 
         assert run.call_args[0][0] == [
@@ -235,7 +235,7 @@ class TestPullRequestActions:
 
     def test_review_pull_request_approve(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.review_pull_request(9, "approve", body="LGTM")
 
         assert run.call_args[0][0] == [
@@ -244,7 +244,7 @@ class TestPullRequestActions:
 
     def test_review_pull_request_request_changes(self, engine):
         mock_result = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("gitmgr.core.pullrequest_ops.subprocess.run", return_value=mock_result) as run:
+        with patch("gitmgr.core.pullrequest_ops.subprocess_env.run", return_value=mock_result) as run:
             engine.review_pull_request(9, "request-changes", body="Fix tests")
 
         cmd = run.call_args[0][0]

@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from gitmgr.core import subprocess_env
+from gitmgr.core.external_launch import LaunchedTool, launch
 from typing import Optional
 
 from loguru import logger
@@ -37,7 +39,7 @@ def open_in_editor(
     file_path: str,
     line_number: Optional[int] = None,
     editor: Optional[str] = None,
-) -> None:
+) -> LaunchedTool:
     """Open a file in an external editor.
 
     Args:
@@ -59,8 +61,9 @@ def open_in_editor(
     cmd = _build_editor_command(editor, file_path, line_number)
 
     try:
-        subprocess.Popen(cmd, start_new_session=True)
+        tool = launch(cmd, f"Editor '{editor}'", start_new_session=True)
         logger.info("Opened {} in editor: {}", file_path, editor)
+        return tool
     except Exception as exc:
         raise RuntimeError(f"Failed to launch editor '{editor}': {exc}") from exc
 

@@ -86,7 +86,7 @@ def test_unknown_commit_raises(history):
 def test_file_in_subfolder_launches(tmp_path):
     """Labels with slashes used to become temp paths that didn't exist."""
     with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"), \
-            patch("gitmgr.core.external_tools.subprocess.Popen", return_value=MagicMock()) as popen:
+            patch("gitmgr.core.external_tools.subprocess_env.popen", return_value=MagicMock()) as popen:
         launch_diff_tool("meld", b"a", b"b", old_label="src/pkg/app.py @ 1234",
                          new_label="src/pkg/app.py @ 5678", file_name="app.py")
     args = popen.call_args[0][0]

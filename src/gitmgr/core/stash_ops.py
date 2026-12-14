@@ -7,6 +7,7 @@ Listing is done via reflog walking in repository.py.
 from __future__ import annotations
 
 import subprocess
+from gitmgr.core import subprocess_env
 import threading
 
 import pygit2
@@ -110,7 +111,7 @@ class StashEngine:
                     cmd.extend(["-m", message])
                 cmd.append("--")
                 cmd.extend(paths)
-                result = subprocess.run(
+                result = subprocess_env.run(
                     cmd,
                     cwd=self._repo.workdir,
                     capture_output=True,
@@ -138,7 +139,7 @@ class StashEngine:
         """
         with self._lock:
             try:
-                result = subprocess.run(
+                result = subprocess_env.run(
                     [
                         "git", "stash", "branch",
                         branch_name, f"stash@{{{stash_index}}}",

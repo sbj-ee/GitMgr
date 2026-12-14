@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from gitmgr.core import subprocess_env
 from gitmgr.core.datatypes import (
     BranchInfo, RemoteInfo, StaleBranchInfo, StashEntry, SubmoduleInfo, TagInfo,
 )
@@ -503,13 +504,12 @@ class Sidebar(QWidget):
             # Open on GitHub/GitLab/Bitbucket
             if self._web_repo_info:
                 from PySide6.QtCore import QUrl
-                from PySide6.QtGui import QDesktopServices
 
                 lbl = hosting_label(self._web_repo_info.host)
                 web_action = menu.addAction(f"Open on {lbl}")
                 url = branch_url(self._web_repo_info.base_url, branch_name)
                 web_action.triggered.connect(
-                    lambda: QDesktopServices.openUrl(QUrl(url))
+                    lambda: subprocess_env.open_url(url)
                 )
             menu.addSeparator()
             delete_action = menu.addAction(f"Delete '{branch_name}'")

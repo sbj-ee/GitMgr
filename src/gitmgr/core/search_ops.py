@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from gitmgr.core import subprocess_env
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -47,7 +48,7 @@ class SearchEngine:
         cmd.append(pattern)
 
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd,
                 cwd=self._repo_path,
                 capture_output=True,
@@ -99,7 +100,7 @@ class SearchEngine:
         ]
 
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd,
                 cwd=self._repo_path,
                 capture_output=True,

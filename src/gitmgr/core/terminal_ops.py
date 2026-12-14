@@ -5,11 +5,13 @@ from __future__ import annotations
 import platform
 import shutil
 import subprocess
+from gitmgr.core import subprocess_env
+from gitmgr.core.external_launch import LaunchedTool, launch
 
 from loguru import logger
 
 
-def open_terminal(path: str) -> None:
+def open_terminal(path: str) -> LaunchedTool:
     """Open a terminal emulator at the given directory.
 
     Args:
@@ -22,9 +24,9 @@ def open_terminal(path: str) -> None:
 
     if system == "Darwin":
         # macOS — use open -a Terminal
-        subprocess.Popen(["open", "-a", "Terminal", path])
+        tool = launch(["open", "-a", "Terminal", path], "Terminal")
         logger.info("Opened Terminal at {}", path)
-        return
+        return tool
 
     if system == "Linux":
         # Try common Linux terminal emulators
@@ -36,9 +38,9 @@ def open_terminal(path: str) -> None:
         ]
         for name, cmd in terminals:
             if shutil.which(cmd[0]):
-                subprocess.Popen(cmd)
+                tool = launch(cmd, f"Terminal '{name}'", start_new_session=True)
                 logger.info("Opened {} at {}", name, path)
-                return
+                return tool
         raise OSError("No supported terminal emulator found")
 
     raise OSError(f"Unsupported platform: {system}")

@@ -15,6 +15,7 @@ import base64
 import hashlib
 import os
 import subprocess
+from gitmgr.core import subprocess_env
 import urllib.error
 import urllib.request
 from typing import Optional
@@ -166,7 +167,7 @@ def _git_credential_fill(url: str) -> Optional[tuple[str, str]]:
     Returns (username, password) or None.
     """
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["git", "credential", "fill"],
             input=f"protocol=https\nhost={_extract_host(url)}\n\n",
             capture_output=True,
@@ -277,7 +278,7 @@ def check_ssh_connection(
     cmd.append(f"git@{host}")
 
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             cmd,
             capture_output=True,
             text=True,
@@ -329,7 +330,7 @@ def check_git_remote_access(
         )
 
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["git", "ls-remote", test_url, "HEAD"],
             capture_output=True,
             text=True,
@@ -357,7 +358,7 @@ def get_gh_auth_status() -> dict[str, object]:
         }
 
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["gh", "auth", "status"],
             capture_output=True,
             text=True,
@@ -387,7 +388,7 @@ def launch_gh_auth_login() -> tuple[bool, str]:
         return False, "GitHub CLI (gh) is not installed."
 
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["gh", "auth", "login", "--web", "--git-protocol", "https"],
             timeout=300,
         )
@@ -411,7 +412,7 @@ def git_credential_approve(host: str, username: str, password: str) -> bool:
         True if the command succeeded.
     """
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["git", "credential", "approve"],
             input=f"protocol=https\nhost={host}\nusername={username}\npassword={password}\n\n",
             capture_output=True,
@@ -437,7 +438,7 @@ def git_credential_reject(host: str, username: str, password: str) -> bool:
         True if the command succeeded.
     """
     try:
-        proc = subprocess.run(
+        proc = subprocess_env.run(
             ["git", "credential", "reject"],
             input=f"protocol=https\nhost={host}\nusername={username}\npassword={password}\n\n",
             capture_output=True,

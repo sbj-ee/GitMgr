@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from gitmgr.core import subprocess_env
 from gitmgr.core.credentials import (
     extract_host,
     get_gh_auth_status,
@@ -354,7 +354,7 @@ class ConnectionAssistantDialog(QDialog):
             url = "https://github.com/settings/ssh/new"
         else:
             url = f"https://{self._host}/settings/keys"
-        QDesktopServices.openUrl(url)
+        subprocess_env.open_url(url)
 
     @Slot()
     def _on_test_https(self):

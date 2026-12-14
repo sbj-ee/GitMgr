@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from gitmgr.core import subprocess_env
 
 from loguru import logger
 
@@ -20,7 +21,7 @@ class LFSEngine:
     def is_lfs_installed(self) -> bool:
         """Check if git-lfs is available on the system."""
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "lfs", "version"],
                 capture_output=True, text=True, timeout=10,
             )
@@ -50,7 +51,7 @@ class LFSEngine:
             LFSError: If the command fails.
         """
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "lfs", "ls-files", "--long"],
                 capture_output=True, text=True, timeout=30,
                 cwd=self._repo_path,
@@ -78,7 +79,7 @@ class LFSEngine:
     def install_lfs(self) -> None:
         """Run `git lfs install` in the repository."""
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "lfs", "install"],
                 capture_output=True, text=True, timeout=30,
                 cwd=self._repo_path,
@@ -93,7 +94,7 @@ class LFSEngine:
     def track_pattern(self, pattern: str) -> None:
         """Run `git lfs track` for a file pattern."""
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "lfs", "track", pattern],
                 capture_output=True, text=True, timeout=30,
                 cwd=self._repo_path,

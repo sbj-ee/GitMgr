@@ -43,6 +43,7 @@ from gitmgr.constants import (
     SPLITTER_HANDLE_WIDTH,
     STATUS_DEBOUNCE_MS,
 )
+from gitmgr.core import subprocess_env
 from gitmgr.core.blame_engine import BlameEngine
 from gitmgr.core.commit_ops import CommitEngine
 from gitmgr.core.datatypes import CommitInfo, FileEntry
@@ -65,6 +66,7 @@ from gitmgr.views.commit_panel import CommitPanel
 from gitmgr.views.create_pr_dialog import CreatePRDialog
 from gitmgr.views.diff_viewer import DiffViewer
 from gitmgr.views.image_diff_view import ImageDiffView, is_image_path
+from gitmgr.views.launch_watch import watch_launch
 from gitmgr.views.history_view import HistoryView
 from gitmgr.views.pullrequest_view import PullRequestView
 from gitmgr.views.rebase_view import RebaseView
@@ -2063,10 +2065,7 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _on_open_pr_url(self, url: str):
         """Open a pull request URL in the browser."""
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-
-        QDesktopServices.openUrl(QUrl(url))
+        subprocess_env.open_url(url)
 
     def _run_pr_action(
         self,
@@ -4070,11 +4069,12 @@ class MainWindow(QMainWindow):
                 diff.old_path, diff.new_path,
                 staged=staged, commit_oid=commit_oid, compare=compare,
             )
-            launch_diff_tool(
+            launched = launch_diff_tool(
                 tool, versions.old_content, versions.new_content,
                 old_label=versions.old_label, new_label=versions.new_label,
                 file_name=versions.file_name,
             )
+            watch_launch(self, launched, "External Diff Failed")
             self.statusBar().showMessage(f"Opened in {os.path.basename(tool)}", 3000)
         except Exception as exc:
             logger.error("External diff failed: {}", exc)
@@ -4102,13 +4102,14 @@ class MainWindow(QMainWindow):
         try:
             from gitmgr.core.external_tools import launch_merge_tool
             output_path = os.path.join(self._repo_path, file_path)
-            launch_merge_tool(
+            launched = launch_merge_tool(
                 tool,
                 base_content=conflict.get("ancestor") or b"",
                 ours_content=conflict.get("ours") or b"",
                 theirs_content=conflict.get("theirs") or b"",
                 output_path=output_path,
             )
+            watch_launch(self, launched, "External Merge Failed")
             self.statusBar().showMessage(f"Opened in {tool}", 3000)
         except Exception as exc:
             logger.error("External merge failed: {}", exc)
@@ -4707,7 +4708,7 @@ class MainWindow(QMainWindow):
             return
         try:
             from gitmgr.core.terminal_ops import open_terminal
-            open_terminal(self._repo_path)
+            watch_launch(self, open_terminal(self._repo_path), "Terminal Error")
             self.statusBar().showMessage("Opened terminal", 2000)
         except Exception as exc:
             logger.error("Open terminal failed: {}", exc)
@@ -4817,7 +4818,7 @@ class MainWindow(QMainWindow):
             return
         try:
             import subprocess
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["git", "push", remote_name, f"refs/tags/{tag_name}"],
                 cwd=self._repo_path,
                 capture_output=True, text=True, check=True,
@@ -4954,7 +4955,9 @@ class MainWindow(QMainWindow):
             from gitmgr.core.editor_ops import open_in_editor
             full_path = os.path.join(self._repo_path, selected)
             editor = self._settings_mgr.external_editor or None
-            open_in_editor(full_path, editor=editor)
+            watch_launch(
+                self, open_in_editor(full_path, editor=editor), "Editor Error"
+            )
             self.statusBar().showMessage(f"Opened {selected} in editor", 2000)
         except RuntimeError as exc:
             QMessageBox.warning(self, "Editor Error", str(exc))

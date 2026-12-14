@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from gitmgr.core import subprocess_env
 from typing import Literal
 
 from loguru import logger
@@ -42,7 +43,7 @@ class PullRequestEngine:
     def is_gh_authenticated(self) -> bool:
         """Return True if ``gh auth status`` succeeds."""
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 ["gh", "auth", "status"],
                 cwd=self._repo_path,
                 capture_output=True,
@@ -168,7 +169,7 @@ class PullRequestEngine:
             cmd.append("--draft")
 
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd,
                 cwd=self._repo_path,
                 capture_output=True,
@@ -281,7 +282,7 @@ class PullRequestEngine:
     def _run(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
         """Run a ``gh`` command and return the completed process."""
         try:
-            result = subprocess.run(
+            result = subprocess_env.run(
                 cmd,
                 cwd=self._repo_path,
                 capture_output=True,

@@ -103,7 +103,7 @@ class TestLaunchDiffTool:
         mock_proc = MagicMock()
 
         with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"):
-            with patch("gitmgr.core.external_tools.subprocess.Popen", return_value=mock_proc) as mock_popen:
+            with patch("gitmgr.core.external_tools.subprocess_env.popen", return_value=mock_proc) as mock_popen:
                 proc = launch_diff_tool(
                     "meld",
                     b"old content",
@@ -112,7 +112,7 @@ class TestLaunchDiffTool:
                     new_label="modified",
                 )
 
-        assert proc is mock_proc
+        assert proc.proc is mock_proc
         mock_popen.assert_called_once()
 
         # Meld gets its labels, then the two files
@@ -130,7 +130,7 @@ class TestLaunchDiffTool:
         """When Popen raises OSError, wraps it in ExternalToolError."""
         with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"):
             with patch(
-                "gitmgr.core.external_tools.subprocess.Popen",
+                "gitmgr.core.external_tools.subprocess_env.popen",
                 side_effect=OSError("Permission denied"),
             ):
                 with pytest.raises(ExternalToolError, match="Failed to launch"):
@@ -150,7 +150,7 @@ class TestLaunchMergeTool:
         output_path = str(tmp_path / "merged.txt")
 
         with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"):
-            with patch("gitmgr.core.external_tools.subprocess.Popen", return_value=mock_proc) as mock_popen:
+            with patch("gitmgr.core.external_tools.subprocess_env.popen", return_value=mock_proc) as mock_popen:
                 proc = launch_merge_tool(
                     "meld",
                     b"base content",
@@ -159,7 +159,7 @@ class TestLaunchMergeTool:
                     output_path,
                 )
 
-        assert proc is mock_proc
+        assert proc.proc is mock_proc
         mock_popen.assert_called_once()
 
         # Verify Popen was called with tool path, LOCAL, BASE, REMOTE, output
@@ -174,7 +174,7 @@ class TestLaunchMergeTool:
 
         with patch("gitmgr.core.external_tools.shutil.which", return_value="/usr/bin/meld"):
             with patch(
-                "gitmgr.core.external_tools.subprocess.Popen",
+                "gitmgr.core.external_tools.subprocess_env.popen",
                 side_effect=OSError("Permission denied"),
             ):
                 with pytest.raises(ExternalToolError, match="Failed to launch"):

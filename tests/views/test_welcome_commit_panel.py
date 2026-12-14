@@ -199,3 +199,62 @@ def test_right_width_not_saved_before_window_is_shown(qtbot):
     # Startup hides the panel for the welcome page before show(); the
     # placeholder pre-show width must not become the remembered width.
     assert window._saved_right_width is None
+
+
+# ── Read-only diffs ──────────────────────────────────────────────────
+
+
+def _mixed_diff() -> DiffFileInfo:
+    lines = [
+        DiffLineInfo(" ", "ctx\n", 1, 1),
+        DiffLineInfo("-", "old\n", 2, -1),
+        DiffLineInfo("+", "new\n", -1, 2),
+        DiffLineInfo("+", "extra\n", -1, 3),
+    ]
+    hunk = DiffHunkInfo("@@ -1,2 +1,3 @@", 1, 2, 1, 3, lines)
+    return DiffFileInfo("f.py", "f.py", FileStatus.MODIFIED, hunks=[hunk])
+
+
+def test_read_only_diff_has_no_checkboxes(qtbot):
+    from PySide6.QtWidgets import QCheckBox
+
+    from gitmgr.views.diff_viewer import DiffViewer
+
+    viewer = DiffViewer()
+    qtbot.addWidget(viewer)
+    viewer.set_read_only(True)
+    viewer.display_diff(_mixed_diff())
+    assert viewer._hunk_container.findChildren(QCheckBox) == []
+
+
+def test_editable_diff_keeps_checkboxes(qtbot):
+    from PySide6.QtWidgets import QCheckBox
+
+    from gitmgr.views.diff_viewer import DiffViewer
+
+    viewer = DiffViewer()
+    qtbot.addWidget(viewer)
+    viewer.display_diff(_mixed_diff())
+    # 3 changed lines + 1 hunk selector
+    assert len(viewer._hunk_container.findChildren(QCheckBox)) == 4
+
+
+def test_commit_detail_diff_has_no_checkboxes(qtbot):
+    from PySide6.QtWidgets import QCheckBox
+
+    from gitmgr.views.commit_detail import CommitDetailView
+
+    view = CommitDetailView()
+    qtbot.addWidget(view)
+    view.display_commit(_commit("f" * 40), file_diffs=[_mixed_diff()])
+    assert view._diff_viewer._hunk_container.findChildren(QCheckBox) == []
+
+
+def test_working_copy_diff_editable_after_commit_compare(qtbot):
+    from gitmgr.views.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._diff_viewer.set_read_only(True)  # as _on_compare_commits does
+    window._on_diff_loaded({"diff": _mixed_diff(), "is_staged": False})
+    assert window._diff_viewer._read_only is False

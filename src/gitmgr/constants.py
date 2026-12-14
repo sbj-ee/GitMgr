@@ -5,19 +5,37 @@ import re
 from gitmgr import __version__
 
 
-def split_version(version: str) -> tuple[str, str]:
-    """Split a ``git describe`` string into (release, build details).
+_DESCRIBE_RE = re.compile(r"(?P<rel>.+)-(?P<n>\d+)-g(?P<sha>[0-9a-f]+)")
+# setuptools-scm "no-guess-dev": 2.1.0.post1.dev13+gabc1234[.d20261214]
+_PEP440_DEV_RE = re.compile(
+    r"(?P<rel>.+?)\.post\d+\.dev(?P<n>\d+)\+g(?P<sha>[0-9a-f]+)(?:\.d\d{8})?"
+)
+# Exact tag with local changes: 2.1.0+d20261214
+_PEP440_DIRTY_RE = re.compile(r"(?P<rel>[^+]+)\+d\d{8}")
 
-    "2.1.0-10-g5d24f03" -> ("2.1.0", "10 commits after 2.1.0, 5d24f03")
-    "2.1.0"             -> ("2.1.0", "")
-    "5d24f03"           -> ("5d24f03", "") (no tags: bare hash)
+
+def split_version(version: str) -> tuple[str, str]:
+    """Split a version string into (release, build details).
+
+    Accepts ``git describe`` output (from a checkout) and setuptools-scm
+    versions (from an installed or bundled build):
+
+    "2.1.0-10-g5d24f03"           -> ("2.1.0", "10 commits after 2.1.0, 5d24f03")
+    "2.1.0.post1.dev10+g5d24f03"  -> ("2.1.0", "10 commits after 2.1.0, 5d24f03")
+    "2.1.0"                       -> ("2.1.0", "")
+    "5d24f03" (no tags)           -> ("5d24f03", "")
     """
-    m = re.fullmatch(r"(?P<rel>.+)-(?P<n>\d+)-g(?P<sha>[0-9a-f]+)", version)
-    if not m:
-        return version, ""
-    rel, n, sha = m.group("rel"), int(m.group("n")), m.group("sha")
-    noun = "commit" if n == 1 else "commits"
-    return rel, f"{n} {noun} after {rel}, {sha}"
+    m = _DESCRIBE_RE.fullmatch(version) or _PEP440_DEV_RE.fullmatch(version)
+    if m:
+        rel, n, sha = m.group("rel"), int(m.group("n")), m.group("sha")
+        if n == 0:
+            return rel, f"uncommitted changes on {rel}, {sha}"
+        noun = "commit" if n == 1 else "commits"
+        return rel, f"{n} {noun} after {rel}, {sha}"
+    m = _PEP440_DIRTY_RE.fullmatch(version)
+    if m:
+        return m.group("rel"), f"uncommitted changes on {m.group('rel')}"
+    return version, ""
 
 
 APP_NAME = "GitMgr"

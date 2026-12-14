@@ -1,10 +1,12 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=64", "setuptools-scm>=8", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gitmgr"
-version = "0.1.0"
+# Version comes from git tags (vX.Y.Z) via setuptools-scm; see
+# [tool.setuptools_scm] below and gitmgr/__init__.py.
+dynamic = ["version"]
 description = "A cross-platform Git repository manager inspired by Git Tower"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -71,3 +73,12 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "raise NotImplementedError",
 ]
+
+[tool.setuptools_scm]
+# Written at build/install time; read by gitmgr/__init__.py when the app
+# is not running from a git checkout (installed or bundled).
+version_file = "src/gitmgr/_version.py"
+# "2.1.0.post1.dev13+gabc1234" rather than guessing the next release.
+version_scheme = "no-guess-dev"
+# Building from an archive without git metadata should not fail.
+fallback_version = "0.0.0"

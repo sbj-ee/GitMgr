@@ -1619,6 +1619,9 @@ class MainWindow(QMainWindow):
                 return
 
         self._right_stack.setCurrentIndex(0)  # Show diff viewer
+        # Working-copy diffs are editable; a previous commit comparison may
+        # have left the shared viewer read-only.
+        self._diff_viewer.set_read_only(False)
         if diff:
             self._diff_viewer.display_diff(diff, is_staged=is_staged)
         else:

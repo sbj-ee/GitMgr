@@ -4,7 +4,6 @@ import base64
 import hashlib
 import os
 
-import pytest
 
 from gitmgr.core.credentials import _parse_public_key, list_ssh_keys
 

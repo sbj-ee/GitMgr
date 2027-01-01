@@ -66,7 +66,7 @@ class TestExecuteRebase:
         repo = pygit2.Repository(repo_with_commits)
         engine = RebaseEngine(repo)
 
-        head_before = str(repo.head.target)
+        str(repo.head.target)
         steps = engine.get_rebase_plan(count=3)
         new_oid = engine.execute_rebase(steps)
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (
     QApplication,
@@ -19,6 +21,8 @@ from PySide6.QtWidgets import (
 
 from gitmgr.core import subprocess_env
 from gitmgr.core.credentials import (
+    credential_host,
+    get_credential_for_url,
     extract_host,
     get_gh_auth_status,
     get_stored_credential,
@@ -51,6 +55,10 @@ class ConnectionAssistantDialog(QDialog):
         self.setMinimumWidth(560)
         self._host = host or "github.com"
         self._remote_url = remote_url
+        # git stores HTTPS logins per host *and port*; SSH keys go by host.
+        self._https_host = self._host
+        if remote_url and is_https_url(remote_url):
+            self._https_host = credential_host(remote_url)
         self._focus = focus
         self._settings = SettingsManager()
         self._verified = False
@@ -255,7 +263,7 @@ class ConnectionAssistantDialog(QDialog):
 
         self._ssh_key_combo.setCurrentIndex(select_index)
 
-        cred = get_stored_credential(self._host)
+        cred = get_stored_credential(self._https_host)
         if cred:
             username, _ = cred
             self._username_edit.setText(username)
@@ -272,11 +280,11 @@ class ConnectionAssistantDialog(QDialog):
         else:
             lines.append("<b>SSH key for host:</b> auto-detect")
 
-        cred = get_stored_credential(self._host)
+        cred = get_stored_credential(self._https_host)
         if cred:
             lines.append(
                 f"<span style='color:#22863a;'>HTTPS credentials stored "
-                f"for {cred[0]}@{self._host}</span>"
+                f"for {html.escape(cred[0])}@{html.escape(self._https_host)}</span>"
             )
         else:
             lines.append(
@@ -314,7 +322,7 @@ class ConnectionAssistantDialog(QDialog):
 
         color = "#22863a" if ok else "#d73a49"
         self._ssh_status.setText(
-            f"<span style='color:{color};'>{message}</span>"
+            f"<span style='color:{color};'>{html.escape(message)}</span>"
         )
         if ok:
             self._verified = True
@@ -371,7 +379,7 @@ class ConnectionAssistantDialog(QDialog):
         self._test_https_btn.setText("Testing...")
         QApplication.processEvents()
 
-        ok = verify_credential(self._host, username, token)
+        ok = verify_credential(self._https_host, username, token)
         self._test_https_btn.setEnabled(True)
         self._test_https_btn.setText("Test Token")
 
@@ -397,7 +405,7 @@ class ConnectionAssistantDialog(QDialog):
             )
             return
 
-        if git_credential_approve(self._host, username, token):
+        if git_credential_approve(self._https_host, username, token):
             self._https_status.setText(
                 "<span style='color:#22863a;'>Credentials saved to git credential store.</span>"
             )
@@ -438,8 +446,8 @@ class ConnectionAssistantDialog(QDialog):
 
         username = self._username_edit.text().strip() or None
         token = self._token_edit.text().strip() or None
-        if not token:
-            cred = get_stored_credential(self._host)
+        if not token and is_https_url(self._remote_url):
+            cred = get_credential_for_url(self._remote_url)
             if cred:
                 username, token = cred
 
@@ -455,7 +463,7 @@ class ConnectionAssistantDialog(QDialog):
         self._verify_btn.setText("Verify Remote Access")
         color = "#22863a" if ok else "#d73a49"
         self._verify_status.setText(
-            f"<span style='color:{color};'>{message}</span>"
+            f"<span style='color:{color};'>{html.escape(message)}</span>"
         )
         if ok:
             self._verified = True

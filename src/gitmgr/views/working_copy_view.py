@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
-    QSizePolicy,
     QToolButton,
     QTreeWidget,
     QTreeWidgetItem,

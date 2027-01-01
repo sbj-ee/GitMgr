@@ -65,6 +65,10 @@ python_functions = ["test_*"]
 addopts = "-v --tb=short"
 qt_api = "pyside6"
 
+[tool.ruff.lint]
+# Real mistakes only: pyflakes and syntax errors.
+select = ["E9", "F"]
+
 [tool.coverage.run]
 source = ["gitmgr"]
 omit = ["*/tests/*", "*/__pycache__/*"]

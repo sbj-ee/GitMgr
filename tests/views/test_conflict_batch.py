@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.views.conflict_view import ConflictView
 

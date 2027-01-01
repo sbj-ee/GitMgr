@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 from gitmgr.core.credentials import (
     extract_host,
     is_authentication_error,
-    is_ssh_authentication_error,
     is_ssh_url,
     resolve_preferred_ssh_key,
 )
@@ -236,7 +235,6 @@ class CloneDialog(QDialog):
         self._set_inputs_enabled(True)
 
         if is_authentication_error(message):
-            focus = "ssh" if is_ssh_authentication_error(message) else "https"
             reply = QMessageBox.question(
                 self,
                 "Authentication Required",

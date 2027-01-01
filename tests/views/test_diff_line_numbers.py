@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import pytest
 
-from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
+from gitmgr.core.datatypes import DiffHunkInfo, DiffLineInfo
 from gitmgr.views.diff_viewer import HunkWidget, _parse_hunk_line_numbers
 
 

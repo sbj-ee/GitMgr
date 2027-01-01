@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
 
 import pygit2
 import pytest
 
-from gitmgr.core.search_ops import SearchEngine, SearchError
+from gitmgr.core.search_ops import SearchEngine
 
 
 @pytest.fixture

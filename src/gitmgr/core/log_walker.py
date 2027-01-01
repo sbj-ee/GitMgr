@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import datetime
-from typing import Optional
 
 import pygit2
-from loguru import logger
 
 from gitmgr.core.datatypes import CommitInfo
 from gitmgr.core.exceptions import RepositoryError

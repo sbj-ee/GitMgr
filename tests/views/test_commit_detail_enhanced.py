@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 
-import pytest
 
 from gitmgr.core.datatypes import CommitInfo
 from gitmgr.views.commit_detail import CommitDetailView

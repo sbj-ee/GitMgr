@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.core.stats_ops import ContributorStats, RepositoryStats
 from gitmgr.views.repo_stats_dialog import RepoStatsDialog

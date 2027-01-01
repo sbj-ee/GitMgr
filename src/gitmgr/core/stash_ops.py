@@ -139,7 +139,7 @@ class StashEngine:
         """
         with self._lock:
             try:
-                result = subprocess_env.run(
+                subprocess_env.run(
                     [
                         "git", "stash", "branch",
                         branch_name, f"stash@{{{stash_index}}}",

@@ -2,9 +2,8 @@
 
 import datetime
 
-import pytest
 
-from gitmgr.core.datatypes import CommitInfo, GraphNode, RefLabel, RefType
+from gitmgr.core.datatypes import CommitInfo, RefLabel, RefType
 from gitmgr.core.graph_builder import GraphBuilder
 
 

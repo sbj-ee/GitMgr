@@ -94,7 +94,7 @@ branch refs/heads/feature
         mock_run.side_effect = [mock_add_result, mock_list_result]
 
         engine = WorktreeEngine("/fake/repo")
-        worktree = engine.add_worktree("/new/worktree", "new-branch", create_branch=True)
+        engine.add_worktree("/new/worktree", "new-branch", create_branch=True)
 
         # Verify -b flag was used
         add_call = mock_run.call_args_list[0]

@@ -16,6 +16,11 @@ class WebRepoInfo:
     base_url: str
 
 
+def redact_url(url: str) -> str:
+    """*url* without an embedded login, for logs, messages and links."""
+    return re.sub(r"^(https?://)[^/]*@", r"\1", url)
+
+
 def parse_remote_url(url: str) -> Optional[WebRepoInfo]:
     """Parse a git remote URL into WebRepoInfo.
 
@@ -24,6 +29,8 @@ def parse_remote_url(url: str) -> Optional[WebRepoInfo]:
     - HTTPS: https://github.com/user/repo.git
     - SSH with port: ssh://git@github.com:22/user/repo.git
     """
+    url = redact_url(url)
+
     # SSH format: git@host:owner/repo.git
     m = re.match(r"^git@([^:]+):([^/]+)/(.+?)(?:\.git)?$", url)
     if m:

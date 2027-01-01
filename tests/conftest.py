@@ -4,6 +4,25 @@ from pathlib import Path
 
 import pygit2
 import pytest
+from PySide6.QtCore import QSettings
+
+
+@pytest.fixture(autouse=True)
+def isolated_user_config(tmp_path_factory, monkeypatch):
+    """Keep tests away from the developer's own GitMgr and git settings.
+
+    (Qt ignores setPath() for the native format on macOS, so GitMgr's
+    settings are only isolated on Linux.)
+    """
+    config = tmp_path_factory.mktemp("config")
+    for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+        QSettings.setPath(fmt, QSettings.Scope.UserScope, str(config))
+    gitconfig = config / "gitconfig"
+    gitconfig.write_text(
+        "[user]\n\tname = Test User\n\temail = test@example.com\n"
+        "[init]\n\tdefaultBranch = main\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
 
 
 @pytest.fixture

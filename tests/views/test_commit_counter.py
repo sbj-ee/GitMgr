@@ -6,7 +6,6 @@ Color thresholds: green <= limit, yellow <= limit+22, red > limit+22.
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.views.commit_panel import CommitPanel
 

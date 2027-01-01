@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSortFilterProxyModel, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QTimer, Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -29,7 +29,6 @@ from gitmgr.models.commit_log_model import (
     COL_GRAPH,
     COL_SHA,
     CommitLogModel,
-    CommitLogRole,
 )
 
 
@@ -400,7 +399,6 @@ class HistoryView(QWidget):
 
         # Open on GitHub/GitLab/Bitbucket
         if self._web_repo_info:
-            from PySide6.QtCore import QUrl
 
             label = hosting_label(self._web_repo_info.host)
             menu.addSeparator()

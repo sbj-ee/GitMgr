@@ -84,7 +84,7 @@ class TestGetStoredCredential:
 
 class TestVerifyCredential:
     def test_success_github_com(self):
-        with patch("gitmgr.core.credentials.urllib.request.urlopen") as mock_open:
+        with patch("gitmgr.core.credentials._open_without_redirects") as mock_open:
             mock_resp = MagicMock()
             mock_resp.status = 200
             mock_resp.__enter__ = lambda s: mock_resp
@@ -97,7 +97,7 @@ class TestVerifyCredential:
             assert "api.github.com/user" in req.full_url
 
     def test_failure_401(self):
-        with patch("gitmgr.core.credentials.urllib.request.urlopen") as mock_open:
+        with patch("gitmgr.core.credentials._open_without_redirects") as mock_open:
             mock_open.side_effect = urllib.error.HTTPError(
                 url="", code=401, msg="Unauthorized", hdrs=None, fp=None,
             )
@@ -105,7 +105,7 @@ class TestVerifyCredential:
             assert result is False
 
     def test_github_enterprise_endpoint(self):
-        with patch("gitmgr.core.credentials.urllib.request.urlopen") as mock_open:
+        with patch("gitmgr.core.credentials._open_without_redirects") as mock_open:
             mock_resp = MagicMock()
             mock_resp.status = 200
             mock_resp.__enter__ = lambda s: mock_resp
@@ -117,13 +117,13 @@ class TestVerifyCredential:
             assert "github.example.com/api/v3/user" in req.full_url
 
     def test_network_error(self):
-        with patch("gitmgr.core.credentials.urllib.request.urlopen") as mock_open:
+        with patch("gitmgr.core.credentials._open_without_redirects") as mock_open:
             mock_open.side_effect = urllib.error.URLError("Connection refused")
             result = verify_credential("github.com", "user", "token")
             assert result is False
 
     def test_auth_header_present(self):
-        with patch("gitmgr.core.credentials.urllib.request.urlopen") as mock_open:
+        with patch("gitmgr.core.credentials._open_without_redirects") as mock_open:
             mock_resp = MagicMock()
             mock_resp.status = 200
             mock_resp.__enter__ = lambda s: mock_resp

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QModelIndex, QRect, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from gitmgr.core.datatypes import CommitInfo, DiffFileInfo, FileEntry, FileStatus
+from gitmgr.core.datatypes import CommitInfo, DiffFileInfo, FileEntry
 from gitmgr.models.file_status_model import FileStatusModel
 from gitmgr.views.diff_viewer import DiffViewer
 from gitmgr.utils.constants import apply_compact_layout, mono_font
@@ -64,7 +64,6 @@ class FileStatsDelegate(QStyledItemDelegate):
         rect = option.rect
         x = rect.right() - text_width - 8
         y = rect.top()
-        stats_rect = QRect(x, y, text_width, rect.height())
 
         # Draw colored parts
         x_pos = x

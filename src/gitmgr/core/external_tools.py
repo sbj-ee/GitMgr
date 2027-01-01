@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-from gitmgr.core import subprocess_env
 from gitmgr.core.external_launch import LaunchedTool, launch
 import sys
-import tempfile
 from dataclasses import dataclass
 
 import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import ExternalToolError
+from gitmgr.core.temp_files import make_temp_dir
 
 # Known diff/merge tools by platform
 _KNOWN_DIFF_TOOLS = {
@@ -223,13 +221,13 @@ def launch_diff_tool(
     paths and are shown by tools that support them.
 
     Returns the launched tool (process + captured stderr).
-    Temp files are left for the tool to read (cleaned up on app exit).
+    Temp files are left for the tool to read and removed when GitMgr exits.
     """
     tool_path = resolve_tool_path(tool)
     if not tool_path:
         raise ExternalToolError(f"Diff tool not found: {tool}")
 
-    tmp_dir = tempfile.mkdtemp(prefix="gitmgr_diff_")
+    tmp_dir = make_temp_dir("gitmgr_diff_")
     if file_name:
         old_name = new_name = _safe_file_name(file_name)
     else:
@@ -274,7 +272,7 @@ def launch_merge_tool(
     if not tool_path:
         raise ExternalToolError(f"Merge tool not found: {tool}")
 
-    tmp_dir = tempfile.mkdtemp(prefix="gitmgr_merge_")
+    tmp_dir = make_temp_dir("gitmgr_merge_")
 
     base_file = os.path.join(tmp_dir, "BASE")
     ours_file = os.path.join(tmp_dir, "LOCAL")

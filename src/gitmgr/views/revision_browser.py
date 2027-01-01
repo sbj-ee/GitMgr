@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QFont, QStandardItem, QStandardItemModel
+from PySide6.QtCore import Qt, Slot
+from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 try:
     from pygments import highlight as pygments_highlight
     from pygments.formatters import HtmlFormatter
-    from pygments.lexers import get_lexer_for_filename, TextLexer
+    from pygments.lexers import get_lexer_for_filename
     from pygments.util import ClassNotFound
     HAS_PYGMENTS = True
 except ImportError:
@@ -54,7 +54,7 @@ class LineNumberArea(QWidget):
 
     def paintEvent(self, event):
         """Paint line numbers aligned with text blocks."""
-        from PySide6.QtGui import QPainter, QColor, QFontMetrics
+        from PySide6.QtGui import QPainter, QColor
         painter = QPainter(self)
         painter.fillRect(event.rect(), QColor("#f0f0f0"))
         painter.setPen(QColor("#999"))

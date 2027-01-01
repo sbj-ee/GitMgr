@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
 
-import pytest
 
 from gitmgr.delegates.graph_delegate import (
     GraphMessageDelegate,

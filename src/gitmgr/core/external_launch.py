@@ -15,6 +15,7 @@ import tempfile
 from dataclasses import dataclass
 
 from gitmgr.core import subprocess_env
+from gitmgr.core.temp_files import discard, remove_on_exit
 
 # How long after launch the UI checks for an early failure.
 EARLY_CHECK_MS = 1500
@@ -42,10 +43,7 @@ class LaunchedTool:
         return tail[-_TAIL_CHARS:]
 
     def cleanup(self) -> None:
-        try:
-            os.unlink(self.stderr_path)
-        except OSError:
-            pass
+        discard(self.stderr_path)
 
 
 def launch(cmd: list[str], label: str, **kwargs) -> LaunchedTool:
@@ -55,16 +53,14 @@ def launch(cmd: list[str], label: str, **kwargs) -> LaunchedTool:
         OSError: If the program cannot be started at all.
     """
     fd, path = tempfile.mkstemp(prefix="gitmgr-tool-", suffix=".stderr")
+    remove_on_exit(path)
     try:
         with os.fdopen(fd, "wb") as err:
             kwargs.setdefault("stdin", subprocess.DEVNULL)
             kwargs.setdefault("stdout", subprocess.DEVNULL)
             proc = subprocess_env.popen(cmd, stderr=err, **kwargs)
     except OSError:
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+        discard(path)
         raise
     return LaunchedTool(proc, path, label)
 

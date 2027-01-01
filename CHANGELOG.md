@@ -4,6 +4,45 @@ GitMgr's version comes from its git tag (`vX.Y.Z`); there is no version file.
 Each release needs a `## X.Y.Z` heading here before it is tagged (the release
 workflow checks for it).
 
+## 2.4.0 - unreleased
+
+### Changed
+- **Commits run through `git commit`**, so pre-commit, commit-msg and other
+  commit hooks now apply, and a failing hook stops the commit and shows its
+  output. Commits and merges run in the background.
+- Merging and pulling refuse to start with staged changes that would end up in
+  the merge commit.
+- Aborting a merge asks first.
+
+### Fixed
+- **Uncommitted work is no longer overwritten** by a fast-forward pull or
+  merge, a pull with rebase, or an interactive rebase. Edits to other files
+  are kept; if a changed file would be overwritten, nothing happens and
+  GitMgr says so.
+- Aborting a merge no longer deletes untracked files, and undoing a merge
+  keeps unrelated edits.
+- "Force push with lease" refuses to delete commits that only a background
+  fetch has seen.
+- Staging, discarding and resolving files apply clean/smudge filters, so Git
+  LFS files are committed as pointers.
+- A push the server rejects is reported as an error.
+- "Delete stale branches" deletes them; it used to fail for every branch.
+- Temporary files for external diff and merge tools are removed on exit.
+
+### Security
+- Checking out a file from an old commit, discarding, and resolving conflicts
+  no longer write through symbolic links, which let a malicious repository
+  overwrite files outside it.
+- HTTPS logins are no longer sent to `http://` remotes, or to another host when
+  a token test is redirected.
+- "Verify Remote Access" no longer puts the token on a command line or lets a
+  URL be read as a git option.
+- Logins embedded in a remote URL are kept out of web links and logs.
+- "Open Terminal" with xterm no longer passes the folder name to a shell.
+- GitHub Actions are pinned to commits, and release builds install exact,
+  hash-checked dependencies.
+- CI also tests Python 3.11 and 3.13 and macOS, and lints the code.
+
 ## 2.3.0 - unreleased
 
 ### Added

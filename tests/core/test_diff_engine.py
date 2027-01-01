@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pygit2
-import pytest
 
 from gitmgr.core.datatypes import FileStatus
 from gitmgr.core.diff_engine import DiffEngine

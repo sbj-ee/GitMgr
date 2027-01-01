@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-from gitmgr.core import subprocess_env
 from gitmgr.core.external_launch import LaunchedTool, launch
 from typing import Optional
 

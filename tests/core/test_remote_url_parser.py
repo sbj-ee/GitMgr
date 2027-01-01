@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from gitmgr.core.remote_url_parser import (
-    WebRepoInfo,
     branch_url,
     commit_url,
     file_url,

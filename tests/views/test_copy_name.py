@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
 
-from gitmgr.core.datatypes import BranchInfo, TagInfo
 from gitmgr.views.sidebar import Sidebar
 
 

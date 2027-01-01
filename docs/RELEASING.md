@@ -18,6 +18,16 @@ The in-app updater installs nothing unless `SHA256SUMS.minisig` verifies
 against the compiled-in key with that exact trusted comment and the bundle
 matches `SHA256SUMS`.
 
+## Dependencies
+
+The bundle is built from `packaging/requirements-build.lock`: exact versions
+with hashes, so nothing unreviewed gets signed. After changing dependencies in
+`pyproject.toml`, or to take updates, run this and commit the result:
+
+    uv pip compile pyproject.toml packaging/requirements-build.in --universal \
+      --python-version 3.11 --generate-hashes --upgrade \
+      -o packaging/requirements-build.lock
+
 ## Signing key
 
 GitMgr has its own minisign key (key ID `7C2D117D47733240`). The public key is

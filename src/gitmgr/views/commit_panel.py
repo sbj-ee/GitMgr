@@ -36,6 +36,7 @@ class CommitPanel(QWidget):
         super().__init__(parent)
         self._branch_name = ""
         self._author_name = ""
+        self._busy = False
         self._setup_ui()
         self._load_message_history()
         self._load_templates()
@@ -173,7 +174,7 @@ class CommitPanel(QWidget):
     def _on_text_changed(self):
         text = self._message_edit.toPlainText()
         has_text = bool(text.strip())
-        self._commit_btn.setEnabled(has_text)
+        self._commit_btn.setEnabled(has_text and not self._busy)
 
         # Update subject line character counter
         first_line = text.split("\n")[0]
@@ -191,7 +192,7 @@ class CommitPanel(QWidget):
     @Slot()
     def _on_commit(self):
         message = self._message_edit.toPlainText().strip()
-        if message:
+        if message and not self._busy:
             self._save_message_to_history(message)
             is_amend = self._amend_check.isChecked()
             self.commit_requested.emit(message, is_amend)
@@ -227,6 +228,14 @@ class CommitPanel(QWidget):
             self._message_edit.setPlainText(current + trailer)
         else:
             self._message_edit.setPlainText(current + f"\n\n{trailer}")
+
+    def set_busy(self, busy: bool):
+        """Block a second commit while one is running in the background."""
+        self._busy = busy
+        self._message_edit.setReadOnly(busy)
+        self._amend_check.setEnabled(not busy)
+        self._commit_btn.setText("Committing…" if busy else "Commit")
+        self._commit_btn.setEnabled(not busy and bool(self.message))
 
     def clear_message(self):
         """Clear the message editor after a successful commit."""

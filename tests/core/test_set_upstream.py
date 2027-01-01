@@ -6,7 +6,6 @@ import pygit2
 import pytest
 
 from gitmgr.core.branch_ops import BranchEngine
-from gitmgr.core.exceptions import BranchError
 
 
 @pytest.fixture
@@ -15,7 +14,7 @@ def repo_with_remote(tmp_path):
     # Create the "remote" repo
     remote_path = tmp_path / "remote"
     remote_path.mkdir()
-    remote_repo = pygit2.init_repository(str(remote_path), bare=True, initial_head="main")
+    pygit2.init_repository(str(remote_path), bare=True, initial_head="main")
 
     # Create the local repo as a clone
     local_path = tmp_path / "local"

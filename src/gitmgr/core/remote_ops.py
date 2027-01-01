@@ -15,6 +15,8 @@ from loguru import logger
 
 from gitmgr.core.credentials import make_credentials_callback
 from gitmgr.core.exceptions import RemoteError
+from gitmgr.core.git_cli import GitCommandError, has_staged_changes, move_head
+from gitmgr.core.remote_url_parser import redact_url
 
 
 def clone_repository(
@@ -55,11 +57,11 @@ def clone_repository(
 
     try:
         if message_cb:
-            message_cb(f"Cloning {url}...")
+            message_cb(f"Cloning {redact_url(url)}...")
         repo = pygit2.clone_repository(url, path, callbacks=callbacks)
         if message_cb:
             message_cb("Clone complete")
-        logger.info("Cloned {} to {}", url, path)
+        logger.info("Cloned {} to {}", redact_url(url), path)
         return repo.workdir or path
     except pygit2.GitError as exc:
         raise RemoteError(f"Clone failed: {exc}") from exc
@@ -247,13 +249,7 @@ class RemoteEngine:
         if merge_result & pygit2.GIT_MERGE_ANALYSIS_FASTFORWARD:
             # Fast-forward (same for merge and rebase)
             with self._lock:
-                ref = self._repo.references.get(self._repo.head.name)
-                ref.set_target(remote_oid)
-                self._repo.head.set_target(remote_oid)
-                self._repo.checkout_head(
-                    strategy=pygit2.GIT_CHECKOUT_FORCE
-                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-                )
+                self._move_head(remote_oid)
             if message_cb:
                 message_cb("Fast-forwarded")
             logger.info("Pull fast-forward to {}", str(remote_oid)[:8])
@@ -269,6 +265,10 @@ class RemoteEngine:
             if message_cb:
                 message_cb("Merging...")
             with self._lock:
+                if has_staged_changes(self._repo):
+                    raise RemoteError(
+                        "You have staged changes. Commit or stash them, then pull again."
+                    )
                 self._repo.merge(remote_oid)
 
                 if self._repo.index.conflicts:
@@ -306,6 +306,35 @@ class RemoteEngine:
 
         raise RemoteError("Cannot merge: unexpected merge analysis result")
 
+    def _move_head(self, oid: pygit2.Oid) -> None:
+        """Move HEAD to *oid* without overwriting uncommitted changes."""
+        try:
+            move_head(self._repo, oid)
+        except GitCommandError as exc:
+            raise RemoteError(
+                "Your uncommitted changes would be overwritten, so nothing was "
+                f"changed. Commit or stash them, then pull again.\n\n{exc}"
+            ) from exc
+
+    def _was_integrated(self, remote_oid: pygit2.Oid, branch: str) -> bool:
+        """True if *remote_oid* was ever part of the local *branch*.
+
+        Like ``git push --force-if-includes``: a background fetch updates the
+        tracking ref without the user seeing the new commits, so the tracking
+        ref alone doesn't show that overwriting them is intended.
+        """
+        ref = self._repo.references[f"refs/heads/{branch}"]
+        tips = dict.fromkeys([ref.target, *(entry.oid_new for entry in ref.log())])
+        for tip in tips:
+            if tip == remote_oid:
+                return True
+            try:
+                if self._repo.descendant_of(tip, remote_oid):
+                    return True
+            except (KeyError, pygit2.GitError):
+                continue  # An old reflog entry whose commit is gone
+        return False
+
     def _pull_rebase(
         self,
         fetch_result: dict,
@@ -341,13 +370,7 @@ class RemoteEngine:
 
             if not local_commits:
                 # No local commits to replay — just fast-forward
-                ref = self._repo.references.get(self._repo.head.name)
-                ref.set_target(remote_oid)
-                self._repo.head.set_target(remote_oid)
-                self._repo.checkout_head(
-                    strategy=pygit2.GIT_CHECKOUT_FORCE
-                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-                )
+                self._move_head(remote_oid)
                 if message_cb:
                     message_cb("Fast-forwarded (no local commits)")
                 return {**fetch_result, "merge": "fast_forward"}
@@ -384,13 +407,7 @@ class RemoteEngine:
                 )
 
             # Update HEAD to the rebased result
-            ref = self._repo.references.get(self._repo.head.name)
-            ref.set_target(current_oid)
-            self._repo.head.set_target(current_oid)
-            self._repo.checkout_head(
-                strategy=pygit2.GIT_CHECKOUT_FORCE
-                | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-            )
+            self._move_head(current_oid)
 
         replayed = len(local_commits)
         if message_cb:
@@ -411,11 +428,12 @@ class RemoteEngine:
         password: Optional[str] = None,
         preferred_ssh_key: Optional[str] = None,
     ) -> dict:
-        """Force push with lease: reject if remote has changed since last fetch.
+        """Force push, unless that would drop commits this branch never had.
 
-        Records the tracking ref OID before fetching, fetches to update,
-        compares OIDs, and only force-pushes if the remote hasn't changed
-        unexpectedly.
+        Fetches first, then refuses if the remote branch moved during that
+        fetch, if its tip was never part of the local branch (someone else's
+        commits that an earlier fetch already downloaded), or if it moves
+        again before the push is sent.
 
         Returns:
             Dict with push results.
@@ -463,6 +481,17 @@ class RemoteEngine:
                     "Pull and retry."
                 )
 
+        try:
+            expected_oid = self._repo.references[tracking_ref].target
+        except KeyError:
+            expected_oid = None
+        if expected_oid is not None and not self._was_integrated(expected_oid, branch):
+            raise RemoteError(
+                f"{remote_name}/{branch} has commits that were never part of your "
+                f"branch (tip {str(expected_oid)[:8]}). Force pushing would delete "
+                "them. Pull and retry."
+            )
+
         # Safe to force-push
         if refspec is None:
             refspec = f"+refs/heads/{branch}:refs/heads/{branch}"
@@ -470,6 +499,17 @@ class RemoteEngine:
         callbacks = self._make_callbacks(
             progress_cb, message_cb, username, password, preferred_ssh_key,
         )
+
+        def check_lease(updates) -> None:
+            for update in updates:
+                # src is what the remote has now (all zeros: no such branch).
+                seen = update.src if any(update.src.raw) else None
+                if update.dst_refname == f"refs/heads/{branch}" and seen != expected_oid:
+                    raise RemoteError(
+                        f"{remote_name}/{branch} changed just now. Pull and retry."
+                    )
+
+        callbacks.push_negotiation = check_lease
 
         try:
             if message_cb:
@@ -499,7 +539,7 @@ class RemoteEngine:
         with self._lock:
             try:
                 self._repo.remotes.create(name, url)
-                logger.info("Added remote: {} -> {}", name, url)
+                logger.info("Added remote: {} -> {}", name, redact_url(url))
             except (pygit2.AlreadyExistsError, ValueError) as exc:
                 if "already exists" in str(exc):
                     raise RemoteError(f"Remote '{name}' already exists")
@@ -512,7 +552,7 @@ class RemoteEngine:
         with self._lock:
             try:
                 self._repo.remotes.set_url(name, new_url)
-                logger.info("Updated remote {} URL to {}", name, new_url)
+                logger.info("Updated remote {} URL to {}", name, redact_url(new_url))
             except pygit2.GitError as exc:
                 raise RemoteError(f"Failed to edit remote URL: {exc}") from exc
 
@@ -530,7 +570,7 @@ class RemoteEngine:
         import subprocess
         try:
             result = subprocess_env.run(
-                ["git", "push", remote_name, "--delete", branch_name],
+                ["git", "push", "--delete", "--", remote_name, branch_name],
                 cwd=self._repo.workdir,
                 capture_output=True,
                 text=True,
@@ -549,7 +589,7 @@ class RemoteEngine:
         import subprocess
         try:
             result = subprocess_env.run(
-                ["git", "remote", "prune", remote_name],
+                ["git", "remote", "prune", "--", remote_name],
                 cwd=self._repo.workdir,
                 capture_output=True,
                 text=True,
@@ -578,6 +618,13 @@ class RemoteEngine:
         )
 
         callbacks = pygit2.RemoteCallbacks(credentials=cred_cb)
+
+        def push_update_reference(refname, message):
+            # libgit2 reports a ref the server refused only through this call.
+            if message is not None:
+                raise RemoteError(f"The remote rejected {refname}: {message}")
+
+        callbacks.push_update_reference = push_update_reference
 
         if progress_cb:
             def transfer_progress(stats):

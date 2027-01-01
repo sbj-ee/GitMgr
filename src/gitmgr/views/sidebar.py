@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal, Slot
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -474,7 +474,7 @@ class Sidebar(QWidget):
             compare_action.triggered.connect(
                 lambda: self.branch_compare_requested.emit(branch_name)
             )
-            show_history_action = menu.addAction(f"Show in History")
+            show_history_action = menu.addAction("Show in History")
             show_history_action.triggered.connect(
                 lambda: self.show_branch_in_history.emit(branch_name)
             )
@@ -503,7 +503,6 @@ class Sidebar(QWidget):
             )
             # Open on GitHub/GitLab/Bitbucket
             if self._web_repo_info:
-                from PySide6.QtCore import QUrl
 
                 lbl = hosting_label(self._web_repo_info.host)
                 web_action = menu.addAction(f"Open on {lbl}")

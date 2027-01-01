@@ -41,6 +41,13 @@ pytest tests/core/ -v          # Run core layer tests only
 pytest tests/models/ -v        # Run model tests only
 ```
 
+## Never lose the user's work
+
+- Don't use `GIT_CHECKOUT_FORCE` or `GIT_CHECKOUT_REMOVE_UNTRACKED` to move
+  HEAD; use `move_head()` / `reset_merge()` from `core/git_cli.py`.
+- Don't write tracked files with `open()`/`write_bytes()`: it follows symlinks
+  and skips LFS filters. Use git, or `write_worktree_file()`.
+
 ## Testing
 
 - Core tests use real temporary git repos (via `pygit2.init_repository` in fixtures)
@@ -61,6 +68,7 @@ FileSystemWatcher -> debounce (300ms) -> StatusWorker (background) ->
 | Module | Purpose |
 |--------|---------|
 | `core/repository.py` | GitRepository wrapper -- status, refs |
+| `core/git_cli.py` | Runs `git` where libgit2 is unsafe: filters, hooks, moving HEAD |
 | `core/staging.py` | File, hunk, and line-level stage/unstage |
 | `core/diff_engine.py` | Diff computation (workdir, staged, commit, between) |
 | `core/commit_ops.py` | Commit, amend, cherry-pick |

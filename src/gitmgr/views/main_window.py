@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
-    QMenuBar,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -47,7 +46,6 @@ from gitmgr.core import subprocess_env
 from gitmgr.core.blame_engine import BlameEngine
 from gitmgr.core.commit_ops import CommitEngine
 from gitmgr.core.datatypes import CommitInfo, FileEntry
-from gitmgr.core.diff_engine import DiffEngine
 from gitmgr.core.merge_ops import MergeEngine
 from gitmgr.core.repository import GitRepository
 from gitmgr.core.stash_ops import StashEngine
@@ -77,11 +75,11 @@ from gitmgr.views.statusbar_progress import StatusBarProgress
 from gitmgr.views.revision_browser import RevisionBrowserView
 from gitmgr.views.welcome_view import WelcomeView
 from gitmgr.views.working_copy_view import WorkingCopyView
-from gitmgr.workers.clone_worker import CloneWorker
 from gitmgr.workers.commit_diff_worker import CommitDiffWorker
 from gitmgr.workers.diff_worker import DiffWorker
 from gitmgr.workers.fetch_worker import FetchWorker
 from gitmgr.workers.log_worker import LogWorker
+from gitmgr.workers.commit_worker import CommitWorker, MergeWorker, WorkerRelay
 from gitmgr.workers.pull_worker import PullWorker
 from gitmgr.workers.pr_worker import (
     PullRequestActionWorker,
@@ -134,6 +132,8 @@ class MainWindow(QMainWindow):
         self._switching_tabs: bool = False
         self._undo_guard: bool = False
         self._empty_undo_stack = UndoStack()
+        self._commit_running: bool = False
+        self._merge_running: bool = False
 
         # Navigation history (per-tab, stored in tab_states)
         self._nav_back: list[tuple[int, dict]] = []
@@ -2278,28 +2278,41 @@ class MainWindow(QMainWindow):
     @Slot(str)
     def _on_merge_branch(self, name: str):
         """Merge a branch into the current HEAD."""
-        if not self._repo_path:
+        if not self._repo_path or self._merge_running:
             return
+        repo_path = self._repo_path
         try:
-            repo = pygit2.Repository(self._repo_path)
-            self._record_undo_snapshot(repo, "merge", name)
-            engine = MergeEngine(repo)
-            result = engine.merge_branch(name)
+            undo = UndoEngine.record_head(
+                pygit2.Repository(repo_path), f"merge: {name}", reset_mode="keep"
+            )
+        except UndoError as exc:
+            logger.debug("Could not record undo point: {}", exc)
+            undo = None
 
-            merge_type = result["result"]
-            if merge_type == "conflicts":
+        def done(result: dict):
+            self._merge_running = False
+            if result["result"] != "up_to_date":
+                self._record_undo_for(repo_path, undo)
+            if self._repo_path != repo_path:
+                return  # The user switched tabs; that tab refreshes when shown
+            if result["result"] == "conflicts":
                 self._open_conflict_wizard(True)
             else:
                 self.statusBar().showMessage(
-                    f"Merged '{name}' ({merge_type})", 5000
+                    f"Merged '{name}' ({result['result']})", 5000
                 )
-
             self._refresh_status()
             self._refresh_history()
             self._refresh_sidebar()
-        except Exception as exc:
-            logger.error("Merge failed: {}", exc)
-            QMessageBox.warning(self, "Merge Failed", str(exc))
+
+        def failed(message: str, _tb: str):
+            self._merge_running = False
+            logger.error("Merge failed: {}", message)
+            QMessageBox.warning(self, "Merge Failed", message)
+
+        self._merge_running = True
+        self.statusBar().showMessage(f"Merging '{name}'...")
+        self._run_worker(MergeWorker(repo_path, name), done, failed)
 
     @Slot(str, bytes)
     def _on_conflict_resolved(self, path: str, content: bytes):
@@ -2362,6 +2375,10 @@ class MainWindow(QMainWindow):
         """Abort the current merge."""
         if not self._repo_path:
             return
+        if not self._confirm_destructive(
+            "Abort this merge?\n\nConflict resolutions made so far will be lost."
+        ):
+            return
         try:
             repo = pygit2.Repository(self._repo_path)
             engine = MergeEngine(repo)
@@ -2382,39 +2399,27 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
-            self._record_undo_head(repo, "Complete merge", reset_mode="mixed")
-            user = repo.default_signature
-            tree = repo.index.write_tree()
-            head_oid = repo.head.target
-
-            # Find the MERGE_HEAD for the second parent
-            merge_head_path = os.path.join(repo.path, "MERGE_HEAD")
-            if os.path.exists(merge_head_path):
-                with open(merge_head_path) as f:
-                    their_hex = f.read().strip()
-                their_oid = pygit2.Oid(hex=their_hex)
-                parents = [head_oid, their_oid]
-            else:
-                parents = [head_oid]
-
             # Read MERGE_MSG for commit message
             merge_msg_path = os.path.join(repo.path, "MERGE_MSG")
             if os.path.exists(merge_msg_path):
-                with open(merge_msg_path) as f:
+                with open(merge_msg_path, encoding="utf-8", errors="replace") as f:
                     message = f.read().strip()
             else:
                 message = "Merge commit"
 
-            repo.create_commit("HEAD", user, user, message, tree, parents)
-            repo.state_cleanup()
+            def done(_oid: str):
+                self._conflict_view.clear()
+                self._update_conflict_banner()
+                self._navigate_to_page(0)  # Back to working copy
+                self._refresh_status()
+                self._refresh_history()
+                self._refresh_sidebar()
+                self.statusBar().showMessage("Merge completed", 5000)
 
-            self._conflict_view.clear()
-            self._update_conflict_banner()
-            self._navigate_to_page(0)  # Back to working copy
-            self._refresh_status()
-            self._refresh_history()
-            self._refresh_sidebar()
-            self.statusBar().showMessage("Merge completed", 5000)
+            self._start_commit(
+                repo, message, undo_label="Complete merge", undo_mode="mixed",
+                title="Merge Failed", done=done,
+            )
         except Exception as exc:
             logger.error("Merge complete failed: {}", exc)
             QMessageBox.warning(self, "Merge Failed", str(exc))
@@ -3753,33 +3758,80 @@ class MainWindow(QMainWindow):
             return
         try:
             repo = pygit2.Repository(self._repo_path)
-            engine = CommitEngine(repo)
 
-            gpg_sign = self._settings_mgr.gpg_sign_commits
-            gpg_key_id = self._settings_mgr.gpg_key_id
-
-            action = "Amend commit" if is_amend else "Commit"
-            self._record_undo_head(repo, action, reset_mode="soft")
-
-            if is_amend:
-                oid = engine.amend_commit(
-                    message=message, gpg_sign=gpg_sign, gpg_key_id=gpg_key_id
+            def done(oid: str):
+                self._commit_panel.clear_message()
+                self._refresh_status()
+                self.statusBar().showMessage(
+                    f"{'Amended' if is_amend else 'Created'} commit {oid[:8]}",
+                    5000,
                 )
-            else:
-                oid = engine.create_commit(
-                    message, gpg_sign=gpg_sign, gpg_key_id=gpg_key_id
-                )
+                logger.info("Commit {}: {}", oid[:8], message.split("\n")[0])
 
-            self._commit_panel.clear_message()
-            self._refresh_status()
-            self.statusBar().showMessage(
-                f"{'Amended' if is_amend else 'Created'} commit {oid[:8]}",
-                5000,
+            self._start_commit(
+                repo, message, amend=is_amend,
+                undo_label="Amend commit" if is_amend else "Commit",
+                undo_mode="soft", title="Commit Failed", done=done,
             )
-            logger.info("Commit {}: {}", oid[:8], message.split('\n')[0])
         except Exception as exc:
             logger.error("Commit failed: {}", exc)
             QMessageBox.warning(self, "Commit Failed", str(exc))
+
+    def _start_commit(
+        self, repo: pygit2.Repository, message: str, *, undo_label: str,
+        undo_mode: str, title: str, done, amend: bool = False,
+    ):
+        """Commit in the background: hooks and GPG can take a while."""
+        if self._commit_running:
+            return
+        repo_path = self._repo_path
+        try:
+            undo = UndoEngine.record_head(repo, undo_label, reset_mode=undo_mode)
+        except UndoError:
+            undo = None
+
+        def finish():
+            self._commit_running = False
+            self._commit_panel.set_busy(False)
+
+        def succeeded(oid: str):
+            finish()
+            self._record_undo_for(repo_path, undo)
+            if self._repo_path == repo_path:
+                done(oid)
+                return
+            for state in self._tab_states:
+                if state.get("repo_path") == repo_path:
+                    state["commit_draft"] = ""  # Committed while in another tab
+
+        def failed(error: str, _tb: str):
+            finish()
+            logger.error("{}: {}", title, error)
+            QMessageBox.warning(self, title, error)
+            # A hook may have changed files before it failed.
+            if self._repo_path == repo_path:
+                self._refresh_status()
+
+        self._commit_running = True
+        self._commit_panel.set_busy(True)
+        self.statusBar().showMessage("Committing...")
+        self._run_worker(
+            CommitWorker(
+                repo_path, message, amend=amend,
+                gpg_sign=self._settings_mgr.gpg_sign_commits,
+                gpg_key_id=self._settings_mgr.gpg_key_id,
+            ),
+            succeeded, failed,
+        )
+
+    def _run_worker(self, worker, done, failed):
+        """Start *worker*, calling done/failed back on the UI thread."""
+        from PySide6.QtCore import QThreadPool
+
+        relay = WorkerRelay(done, failed, parent=self)
+        worker.signals.finished.connect(relay.on_finished)
+        worker.signals.error.connect(relay.on_error)
+        QThreadPool.globalInstance().start(worker)
 
     @Slot(bool)
     def _on_amend_toggled(self, checked: bool):
@@ -3851,7 +3903,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def _on_toggle_theme(self):
         """Toggle between light and dark themes."""
-        from gitmgr.utils.theme import current_theme, toggle_theme
+        from gitmgr.utils.theme import toggle_theme
 
         new_theme = toggle_theme()
         if new_theme == "dark":
@@ -4110,8 +4162,15 @@ class MainWindow(QMainWindow):
         if not conflict:
             return
         try:
+            from gitmgr.core.exceptions import ExternalToolError
             from gitmgr.core.external_tools import launch_merge_tool
             output_path = os.path.join(self._repo_path, file_path)
+            if os.path.realpath(output_path) != os.path.join(
+                os.path.realpath(self._repo_path), file_path
+            ):
+                raise ExternalToolError(
+                    f"{file_path} is a symbolic link, so a merge tool can't edit it"
+                )
             launched = launch_merge_tool(
                 tool,
                 base_content=conflict.get("ancestor") or b"",
@@ -4163,7 +4222,8 @@ class MainWindow(QMainWindow):
         try:
             from gitmgr.core.branch_ops import BranchEngine
             from gitmgr.utils.settings import SettingsManager
-            engine = BranchEngine(self._repo.pygit2_repo)
+            repo = self._repo.pygit2_repo
+            engine = BranchEngine(repo)
             days = SettingsManager().stale_branch_threshold_days
             head = self._repo.head_branch_name
             stale = engine.list_stale_branches(days=days, merged_into=head)
@@ -4178,7 +4238,10 @@ class MainWindow(QMainWindow):
             names = [sb.branch.name for sb in stale]
             msg = (
                 f"Delete {len(names)} stale branch(es)?\n\n"
-                + "\n".join(f"  - {n}" for n in names)
+                + "\n".join(
+                    f"  - {sb.branch.name}" + ("" if sb.is_merged else "  (not merged)")
+                    for sb in stale
+                )
             )
             if not self._confirm_destructive(msg):
                 return
@@ -4835,8 +4898,8 @@ class MainWindow(QMainWindow):
             return
         try:
             import subprocess
-            result = subprocess_env.run(
-                ["git", "push", remote_name, f"refs/tags/{tag_name}"],
+            subprocess_env.run(
+                ["git", "push", "--", remote_name, f"refs/tags/{tag_name}"],
                 cwd=self._repo_path,
                 capture_output=True, text=True, check=True,
             )
@@ -5009,6 +5072,18 @@ class MainWindow(QMainWindow):
             return
         self._undo_stack().record(entry)
         self._update_undo_action()
+
+    def _record_undo_for(self, repo_path: str, entry) -> None:
+        """Record *entry* for a repository that may no longer be the active tab."""
+        if entry is None:
+            return
+        if self._repo_path == repo_path:
+            self._record_undo_entry(entry)
+            return
+        for state in self._tab_states:
+            if state.get("repo_path") == repo_path:
+                state.setdefault("undo_stack", UndoStack()).record(entry)
+                return
 
     def _record_undo_head(
         self, repo: pygit2.Repository, description: str, *, reset_mode: str = "mixed"

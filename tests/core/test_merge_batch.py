@@ -27,7 +27,7 @@ def conflict_repo(temp_repo_with_files):
     sig = pygit2.Signature("Test", "test@test.com")
     tree = repo.index.write_tree()
     parent = repo.head.target
-    main_commit = repo.create_commit(
+    repo.create_commit(
         "refs/heads/main", sig, sig, "Add files on main", tree, [parent]
     )
 

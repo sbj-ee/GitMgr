@@ -56,7 +56,6 @@ class BranchEngine:
         """
         with self._lock:
             try:
-                branch = self._repo.branches[name]
                 ref = self._repo.references[f"refs/heads/{name}"]
                 self._repo.checkout(ref)
                 self._repo.set_head(ref.name)

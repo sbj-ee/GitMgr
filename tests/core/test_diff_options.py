@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 
 import pygit2
 import pytest
@@ -23,7 +22,7 @@ def repo_with_changes(tmp_path):
     repo.index.add("file.py")
     repo.index.write()
     tree = repo.index.write_tree()
-    oid = repo.create_commit("refs/heads/main", sig, sig, "Initial", tree, [])
+    repo.create_commit("refs/heads/main", sig, sig, "Initial", tree, [])
     repo.set_head("refs/heads/main")
     repo.checkout_head(strategy=pygit2.GIT_CHECKOUT_FORCE)
 

@@ -16,7 +16,7 @@ def repo(tmp_path):
     r = pygit2.init_repository(repo_path, False)
     sig = pygit2.Signature("Test", "test@test.com")
     tree = r.TreeBuilder().write()
-    oid = r.create_commit("refs/heads/main", sig, sig, "Initial", tree, [])
+    r.create_commit("refs/heads/main", sig, sig, "Initial", tree, [])
     r.set_head("refs/heads/main")
     return r
 

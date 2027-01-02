@@ -6,7 +6,7 @@ import difflib
 import html
 
 from PySide6.QtCore import QEvent, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat
+from PySide6.QtGui import QFont, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 
 from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
 from gitmgr.syntax.code_highlighter import syntax_highlight_line, syntax_highlight_lines
-from gitmgr.syntax.diff_highlighter import DiffHighlighter
 from gitmgr.utils.constants import mono_font
 from gitmgr.utils.theme import get_theme_colors, is_dark_theme
 
@@ -109,9 +108,6 @@ def _compute_word_diff(old_text: str, new_text: str) -> tuple[str, str]:
 
     Returns (old_html, new_html) with <span> tags around changed segments.
     """
-    old_escaped = html.escape(old_text)
-    new_escaped = html.escape(new_text)
-
     sm = difflib.SequenceMatcher(None, old_text, new_text)
     old_parts = []
     new_parts = []
@@ -1394,7 +1390,7 @@ class DiffViewer(QWidget):
     @Slot()
     def _on_context_menu(self, pos):
         """Show context menu for the diff viewer."""
-        from PySide6.QtWidgets import QMenu, QApplication
+        from PySide6.QtWidgets import QMenu
 
         menu = QMenu(self)
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo
 from gitmgr.views.diff_viewer import DiffViewer

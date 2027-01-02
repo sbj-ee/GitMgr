@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import platform
 import shutil
-import subprocess
-from gitmgr.core import subprocess_env
 from gitmgr.core.external_launch import LaunchedTool, launch
 
 from loguru import logger
@@ -34,11 +32,12 @@ def open_terminal(path: str) -> LaunchedTool:
             ("gnome-terminal", ["gnome-terminal", f"--working-directory={path}"]),
             ("konsole", ["konsole", f"--workdir={path}"]),
             ("xfce4-terminal", ["xfce4-terminal", f"--working-directory={path}"]),
-            ("xterm", ["xterm", "-e", f"cd '{path}' && $SHELL"]),
+            ("xterm", ["xterm"]),
         ]
         for name, cmd in terminals:
             if shutil.which(cmd[0]):
-                tool = launch(cmd, f"Terminal '{name}'", start_new_session=True)
+                tool = launch(cmd, f"Terminal '{name}'", start_new_session=True,
+                              cwd=path)
                 logger.info("Opened {} at {}", name, path)
                 return tool
         raise OSError("No supported terminal emulator found")

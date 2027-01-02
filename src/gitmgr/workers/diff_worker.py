@@ -1,11 +1,10 @@
 """Background worker for computing file diffs."""
 
 import os
-from typing import Optional
 
 import pygit2
 
-from gitmgr.core.datatypes import DiffFileInfo, DiffHunkInfo, DiffLineInfo, FileStatus
+from gitmgr.core.datatypes import DiffFileInfo, FileStatus
 from gitmgr.core.diff_engine import DiffEngine
 from gitmgr.utils.settings import SettingsManager
 from gitmgr.workers.base_worker import BaseWorker

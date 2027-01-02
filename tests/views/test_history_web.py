@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.core.remote_url_parser import WebRepoInfo
 from gitmgr.views.history_view import HistoryView

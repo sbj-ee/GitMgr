@@ -99,7 +99,7 @@ class UpdateDialog(QDialog):
         if self._busy:
             self.cancel_requested.emit()
             self.later_button.setEnabled(False)
-            self.status.setText("Cancelling…")
+            self.status.setText("Canceling…")
             return
         self.reject()
 

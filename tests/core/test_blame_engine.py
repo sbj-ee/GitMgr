@@ -1,7 +1,6 @@
 """Tests for BlameEngine."""
 
 import pygit2
-import pytest
 
 from gitmgr.core.blame_engine import BlameEngine
 

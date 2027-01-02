@@ -8,6 +8,14 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import MergeConflictError, MergeError
+from gitmgr.core.git_cli import (
+    GitCommandError,
+    has_staged_changes,
+    move_head,
+    reset_merge,
+    run_git,
+    write_worktree_file,
+)
 
 
 class MergeEngine:
@@ -59,18 +67,22 @@ class MergeEngine:
 
     def _fast_forward(self, their_oid: pygit2.Oid, branch_name: str) -> dict:
         """Perform a fast-forward merge."""
-        ref = self._repo.references.get(self._repo.head.name)
-        ref.set_target(their_oid)
-        self._repo.head.set_target(their_oid)
-        self._repo.checkout_head(
-            strategy=pygit2.GIT_CHECKOUT_FORCE
-            | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-        )
+        try:
+            move_head(self._repo, their_oid)
+        except GitCommandError as exc:
+            raise MergeError(
+                "Your uncommitted changes would be overwritten, so nothing was "
+                f"changed. Commit or stash them, then merge again.\n\n{exc}"
+            ) from exc
         logger.info("Fast-forwarded to {}", branch_name)
         return {"result": "fast_forward"}
 
     def _normal_merge(self, their_oid: pygit2.Oid, branch_name: str) -> dict:
         """Perform a normal merge, potentially with conflicts."""
+        if has_staged_changes(self._repo):
+            raise MergeError(
+                "You have staged changes. Commit or stash them, then merge again."
+            )
         self._repo.merge(their_oid)
 
         if self._repo.index.conflicts:
@@ -99,25 +111,16 @@ class MergeEngine:
     def abort(self) -> None:
         """Abort an in-progress merge.
 
+        Untracked files and edits to files outside the merge are kept.
+
         Raises:
             MergeError: If the abort fails.
         """
         with self._lock:
             try:
-                self._repo.state_cleanup()
-                # Reset index and working directory to HEAD
-                self._repo.checkout_head(
-                    strategy=pygit2.GIT_CHECKOUT_FORCE
-                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING
-                    | pygit2.GIT_CHECKOUT_REMOVE_UNTRACKED,
-                )
-                # Reset index to HEAD
-                if not self._repo.head_is_unborn:
-                    head_commit = self._repo.head.peel(pygit2.Commit)
-                    self._repo.index.read_tree(head_commit.tree)
-                    self._repo.index.write()
+                reset_merge(self._repo)
                 logger.info("Merge aborted")
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError) as exc:
                 raise MergeError(f"Merge abort failed: {exc}") from exc
 
     def get_conflicts(self) -> list[dict]:
@@ -190,18 +193,28 @@ class MergeEngine:
         """
         with self._lock:
             try:
-                from pathlib import Path as FsPath
+                # A conflicted symlink is resolved to a symlink, not to a file
+                # holding its target.
+                symlink = False
+                try:
+                    sides = self._repo.index.conflicts[path]
+                except (KeyError, TypeError):
+                    sides = ()
+                for side in sides:
+                    if (
+                        side is not None
+                        and side.mode == pygit2.enums.FileMode.LINK
+                        and self._repo[side.id].data == content
+                    ):
+                        symlink = True
 
-                workdir = self._repo.workdir
-                full_path = FsPath(workdir) / path
-                full_path.write_bytes(content)
-
-                # Remove from conflicts and add to index
-                del self._repo.index.conflicts[path]
-                self._repo.index.add(path)
-                self._repo.index.write()
+                write_worktree_file(self._repo, path, content, symlink=symlink)
+                run_git(self._repo, ["add", "-f", "--", path])
+                # Put the checked-out form (e.g. LFS content) in the worktree.
+                run_git(self._repo, ["restore", "--worktree", "--", path])
+                self._repo.index.read()
                 logger.info("Resolved conflict: {}", path)
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError, OSError) as exc:
                 raise MergeError(
                     f"Failed to resolve conflict in {path}: {exc}"
                 ) from exc

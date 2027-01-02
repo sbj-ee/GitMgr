@@ -6,7 +6,6 @@ restores it on demand (typically bound to Ctrl+Z).
 
 from __future__ import annotations
 
-import subprocess
 from gitmgr.core import subprocess_env
 from dataclasses import dataclass
 from enum import Enum
@@ -15,6 +14,7 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import UndoError
+from gitmgr.core.git_cli import reset_merge, run_git
 from gitmgr.core.pygit2_compat import REPOSITORY_STATE_NONE
 from gitmgr.core.snapshot_ops import SnapshotEngine
 
@@ -25,6 +25,7 @@ class UndoKind(str, Enum):
     HEAD_SOFT = "head_soft"
     HEAD_MIXED = "head_mixed"
     HEAD_HARD = "head_hard"
+    HEAD_KEEP = "head_keep"  # also restores files, but never local edits
     BRANCH_DELETE = "branch_delete"
     TAG_DELETE = "tag_delete"
     STASH_DROP = "stash_drop"
@@ -103,6 +104,7 @@ class UndoEngine:
             "soft": UndoKind.HEAD_SOFT,
             "mixed": UndoKind.HEAD_MIXED,
             "hard": UndoKind.HEAD_HARD,
+            "keep": UndoKind.HEAD_KEEP,
         }.get(reset_mode, UndoKind.HEAD_MIXED)
 
         return UndoEntry(
@@ -205,6 +207,7 @@ class UndoEngine:
             UndoKind.HEAD_SOFT,
             UndoKind.HEAD_MIXED,
             UndoKind.HEAD_HARD,
+            UndoKind.HEAD_KEEP,
         ):
             UndoEngine._undo_head(repo, entry)
         elif entry.kind == UndoKind.BRANCH_DELETE:
@@ -227,6 +230,12 @@ class UndoEngine:
             raise UndoError("Missing HEAD OID for undo")
 
         oid = pygit2.Oid(hex=entry.head_oid)
+        if entry.kind == UndoKind.HEAD_KEEP:
+            if repo.state() != REPOSITORY_STATE_NONE:
+                reset_merge(repo)  # --keep refuses while a merge is open
+            run_git(repo, ["reset", "--keep", str(oid)])
+            repo.index.read()
+            return
         reset_type = {
             UndoKind.HEAD_SOFT: pygit2.GIT_RESET_SOFT,
             UndoKind.HEAD_MIXED: pygit2.GIT_RESET_MIXED,

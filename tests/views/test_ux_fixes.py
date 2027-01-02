@@ -163,11 +163,28 @@ def test_main_window_worker_error_uses_indicator(qtbot):
 def test_menu_bar_is_in_window_outside_macos(qtbot, monkeypatch):
     import sys
 
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QMenuBar
+
     from gitmgr.views.main_window import MainWindow
 
-    window = MainWindow()
+    requested = []
+    original = QMenuBar.setNativeMenuBar
+
+    def record(self, native):
+        requested.append(native)
+        original(self, native)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QMenuBar, "setNativeMenuBar", record)
+        window = MainWindow()
     qtbot.addWidget(window)
-    expected_native = sys.platform == "darwin"
+    assert requested == [sys.platform == "darwin"]
+    # The offscreen platform has no native menu bar, even on macOS.
+    expected_native = (
+        sys.platform == "darwin"
+        and QGuiApplication.platformName() != "offscreen"
+    )
     assert window.menuBar().isNativeMenuBar() is expected_native
     titles = [a.text().replace("&", "") for a in window.menuBar().actions()]
     assert titles[:3] == ["File", "Repository", "Branch"]

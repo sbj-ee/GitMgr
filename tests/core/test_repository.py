@@ -6,7 +6,6 @@ import pygit2
 import pytest
 
 from gitmgr.core.datatypes import (
-    BranchInfo,
     FileStatus,
     RefType,
     RepositoryState,

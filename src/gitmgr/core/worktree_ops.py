@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from gitmgr.core import subprocess_env
 import threading
 

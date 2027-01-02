@@ -101,7 +101,7 @@ cd gitmgr-*-linux-*
 gitmgr
 ```
 
-The portable bundle includes its own Python runtime and does not require a separate virtual environment.
+The portable bundle includes its own Python runtime and does not require a separate virtual environment. Git itself must be installed.
 
 ### Updates
 
@@ -128,7 +128,7 @@ pip install -e ".[dev]"
 ./scripts/build_linux.sh
 ```
 
-This produces `dist/gitmgr-<version>-linux-<arch>.tar.gz`.
+This produces `dist/gitmgr-<version>-linux-<arch>.tar.gz` from the exact dependency versions in `packaging/requirements-build.lock`.
 
 ## Usage
 

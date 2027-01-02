@@ -17,6 +17,7 @@ import os
 import subprocess
 from gitmgr.core import subprocess_env
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Optional
 
@@ -161,15 +162,51 @@ def list_ssh_keys(ssh_dir: str | None = None) -> list[SSHKeyInfo]:
     return keys
 
 
+def _credential_request(url: str) -> Optional[str]:
+    """Describe *url* in the git credential protocol, or None if it can't be.
+
+    The real protocol and port matter: a login saved for https://host must
+    not be handed out for http://host, where it would travel unencrypted.
+    """
+    if any(c in url for c in "\r\n\0"):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    request = f"protocol={parts.scheme}\nhost={credential_host(url)}\n"
+    if parts.username:
+        request += f"username={urllib.parse.unquote(parts.username)}\n"
+    # Decoded values could contain a newline and smuggle in another field.
+    if request.count("\n") != (3 if parts.username else 2) or "\0" in request:
+        return None
+    return request + "\n"
+
+
+def credential_host(url: str) -> str:
+    """Host of an HTTP(S) URL as git stores it: with any explicit port."""
+    return urllib.parse.urlsplit(url).netloc.rsplit("@", 1)[-1]
+
+
+def get_credential_for_url(url: str) -> Optional[tuple[str, str]]:
+    """Stored (username, password) for exactly this URL's protocol and host."""
+    return _git_credential_fill(url)
+
+
 def _git_credential_fill(url: str) -> Optional[tuple[str, str]]:
     """Use git credential fill to get HTTPS credentials.
 
     Returns (username, password) or None.
     """
+    request = _credential_request(url)
+    if request is None:
+        return None
     try:
         proc = subprocess_env.run(
             ["git", "credential", "fill"],
-            input=f"protocol=https\nhost={_extract_host(url)}\n\n",
+            input=request,
             capture_output=True,
             text=True,
             timeout=10,
@@ -263,7 +300,6 @@ def check_ssh_connection(
     preferred_ssh_key: str | None = None,
 ) -> tuple[bool, str]:
     """Test SSH authentication to a git host via ``ssh -T git@host``."""
-    import shlex
 
     cmd = [
         "ssh",
@@ -303,26 +339,41 @@ def check_git_remote_access(
 ) -> tuple[bool, str]:
     """Verify git can read from a remote URL via ``git ls-remote``."""
     import shlex
-    from urllib.parse import quote, urlparse, urlunparse
 
     test_url = url
-    if username and password and is_https_url(url):
-        parsed = urlparse(url)
-        user = quote(username, safe="")
-        token = quote(password, safe="")
-        netloc = f"{user}:{token}@{parsed.hostname or ''}"
-        if parsed.port:
-            netloc += f":{parsed.port}"
-        test_url = urlunparse((
-            parsed.scheme,
-            netloc,
-            parsed.path,
-            parsed.params,
-            parsed.query,
-            parsed.fragment,
-        ))
-
     env = os.environ.copy()
+    if is_https_url(url):
+        # Command lines are visible to other users of this computer, so the
+        # login goes through the environment and a one-off credential helper.
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError as exc:
+            return False, f"Invalid URL: {exc}"
+        host = credential_host(url)
+        test_url = urllib.parse.urlunsplit(parts._replace(netloc=host))
+        if not (username and password):
+            username = urllib.parse.unquote(parts.username or "")
+            password = urllib.parse.unquote(parts.password or "")
+        if username and password:
+            if any(c in username + password for c in "\r\n\0"):
+                return False, "The username or token contains a line break."
+            # Scoped to this host, so a redirect elsewhere doesn't get it. The
+            # empty value first turns off the user's own helpers.
+            key = f"credential.{parts.scheme}://{host}.helper"
+            helper = (
+                '!f() { test "$1" = get && printf "username=%s\\npassword=%s\\n" '
+                '"$GITMGR_TEST_USERNAME" "$GITMGR_TEST_PASSWORD"; }; f'
+            )
+            env.update({
+                "GIT_CONFIG_COUNT": "2",
+                "GIT_CONFIG_KEY_0": key,
+                "GIT_CONFIG_VALUE_0": "",
+                "GIT_CONFIG_KEY_1": key,
+                "GIT_CONFIG_VALUE_1": helper,
+                "GITMGR_TEST_USERNAME": username,
+                "GITMGR_TEST_PASSWORD": password,
+                "GIT_TERMINAL_PROMPT": "0",
+            })
     if preferred_ssh_key:
         env["GIT_SSH_COMMAND"] = (
             f"ssh -i {shlex.quote(preferred_ssh_key)} "
@@ -331,7 +382,7 @@ def check_git_remote_access(
 
     try:
         proc = subprocess_env.run(
-            ["git", "ls-remote", test_url, "HEAD"],
+            ["git", "ls-remote", "--", test_url, "HEAD"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -411,6 +462,8 @@ def git_credential_approve(host: str, username: str, password: str) -> bool:
     Returns:
         True if the command succeeded.
     """
+    if any(c in value for value in (host, username, password) for c in "\r\n\0"):
+        return False
     try:
         proc = subprocess_env.run(
             ["git", "credential", "approve"],
@@ -437,6 +490,8 @@ def git_credential_reject(host: str, username: str, password: str) -> bool:
     Returns:
         True if the command succeeded.
     """
+    if any(c in value for value in (host, username, password) for c in "\r\n\0"):
+        return False
     try:
         proc = subprocess_env.run(
             ["git", "credential", "reject"],
@@ -460,6 +515,17 @@ def get_stored_credential(host: str) -> Optional[tuple[str, str]]:
     return _git_credential_fill(f"https://{host}/")
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Treat a redirect as an error: urllib would forward the login with it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_without_redirects(req: urllib.request.Request, timeout: float):
+    return urllib.request.build_opener(_NoRedirects).open(req, timeout=timeout)
+
+
 def verify_credential(host: str, username: str, password: str) -> bool:
     """Test credentials by making an authenticated API call.
 
@@ -480,7 +546,7 @@ def verify_credential(host: str, username: str, password: str) -> bool:
     req.add_header("User-Agent", "GitMgr")
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _open_without_redirects(req, timeout=10) as resp:
             return resp.status == 200
     except (urllib.error.HTTPError, urllib.error.URLError, OSError) as exc:
         logger.debug("Credential test failed for {}: {}", host, exc)

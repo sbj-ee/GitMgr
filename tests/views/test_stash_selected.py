@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
 
-import pytest
 
 from gitmgr.views.working_copy_view import WorkingCopyView
 

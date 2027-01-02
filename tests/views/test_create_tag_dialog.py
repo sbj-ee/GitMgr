@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.views.create_tag_dialog import CreateTagDialog
 

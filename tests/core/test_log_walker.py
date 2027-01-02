@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pygit2
-import pytest
 
 from gitmgr.core.log_walker import LogWalker
 
@@ -106,7 +105,6 @@ class TestCompareBranches:
 
         # Add a commit on main
         sig = pygit2.Signature("Test User", "test@example.com")
-        from pathlib import Path
         extra = Path(repo.workdir) / "main_file.txt"
         extra.write_text("on main\n")
         repo.index.add("main_file.txt")
@@ -143,7 +141,6 @@ class TestCompareBranches:
 
         # Add a commit only on main
         sig = pygit2.Signature("Test User", "test@example.com")
-        from pathlib import Path
         extra = Path(repo.workdir) / "new.txt"
         extra.write_text("new\n")
         repo.index.add("new.txt")

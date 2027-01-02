@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from gitmgr.core import subprocess_env
-
+import os
 import threading
 
 import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import CommitError
+from gitmgr.core.git_cli import GitCommandError, run_git
 
 
 class CommitEngine:
@@ -38,34 +38,7 @@ class CommitEngine:
             CommitError: If the commit fails.
         """
         with self._lock:
-            try:
-                if author is None:
-                    author = self._default_signature()
-                if committer is None:
-                    committer = self._default_signature()
-
-                self._repo.index.read()
-                tree_oid = self._repo.index.write_tree()
-
-                parents = []
-                if not self._repo.head_is_unborn:
-                    parents = [self._repo.head.target]
-
-                ref = "HEAD"
-
-                if gpg_sign:
-                    oid = self._create_signed_commit(
-                        ref, author, committer, message, tree_oid, parents, gpg_key_id
-                    )
-                else:
-                    oid = self._repo.create_commit(
-                        ref, author, committer, message, tree_oid, parents
-                    )
-
-                logger.debug("Created commit: {}", str(oid)[:8])
-                return str(oid)
-            except pygit2.GitError as exc:
-                raise CommitError(f"Failed to create commit: {exc}") from exc
+            return self._commit(message, author, committer, gpg_sign, gpg_key_id)
 
     def amend_commit(self, message: str | None = None,
                      author: pygit2.Signature | None = None,
@@ -87,36 +60,9 @@ class CommitEngine:
                 if self._repo.head_is_unborn:
                     raise CommitError("Cannot amend: no commits yet")
 
-                head_commit = self._repo.head.peel(pygit2.Commit)
-
-                if message is None:
-                    message = head_commit.message
-                if author is None:
-                    author = head_commit.author
-
-                self._repo.index.read()
-                tree_oid = self._repo.index.write_tree()
-
-                committer = self._default_signature()
-
-                # Create a new commit with the same parents as current HEAD
-                # We pass None as ref to avoid the tip check, then update
-                # HEAD manually
-                parents = [pid for pid in head_commit.parent_ids]
-
-                if gpg_sign:
-                    oid = self._create_signed_commit(
-                        None, author, committer, message, tree_oid, parents, gpg_key_id
-                    )
-                else:
-                    oid = self._repo.create_commit(
-                        None, author, committer, message, tree_oid, parents
-                    )
-                # Update HEAD to point to the new commit
-                self._repo.head.set_target(oid)
-
-                logger.debug("Amended commit: {}", str(oid)[:8])
-                return str(oid)
+                return self._commit(
+                    message, author, None, gpg_sign, gpg_key_id, amend=True
+                )
             except pygit2.GitError as exc:
                 raise CommitError(f"Failed to amend commit: {exc}") from exc
 
@@ -317,141 +263,56 @@ class CommitEngine:
                 "git config user.email 'you@example.com'"
             )
 
+    def _commit(
+        self,
+        message: str | None,
+        author: pygit2.Signature | None,
+        committer: pygit2.Signature | None,
+        gpg_sign: bool,
+        gpg_key_id: str,
+        amend: bool = False,
+    ) -> str:
+        """Run ``git commit``, so the repository's hooks apply.
+
+        An in-progress merge is concluded with both parents. If a hook or GPG
+        fails, nothing is committed and CommitError carries its output.
+        """
+        if author is None or committer is None:
+            self._default_signature()  # A clear error when it isn't configured
+
+        args = ["commit", "--allow-empty", "--cleanup=verbatim"]
+        args.append(f"-S{gpg_key_id}" if gpg_sign else "--no-gpg-sign")
+        if amend:
+            args.append("--amend")
+        if message is None:
+            args.append("--no-edit")
+        else:
+            args.extend(["-F", "-"])
+        if author is not None:
+            args.append(f"--author={author.name} <{author.email}>")
+            args.append(f"--date={self._format_git_date(author)}")
+
+        env = os.environ.copy()
+        if committer is not None:
+            env["GIT_COMMITTER_NAME"] = committer.name
+            env["GIT_COMMITTER_EMAIL"] = committer.email
+            env["GIT_COMMITTER_DATE"] = self._format_git_date(committer)
+
+        try:
+            run_git(self._repo, args, input=message, env=env)
+        except GitCommandError as exc:
+            raise CommitError(f"Nothing was committed.\n\n{exc}") from exc
+
+        self._repo.index.read()
+        oid = str(self._repo.head.target)
+        logger.debug("{} commit: {}", "Amended" if amend else "Created", oid[:8])
+        return oid
+
     @staticmethod
     def _format_git_date(signature: pygit2.Signature) -> str:
-        """Format a pygit2 signature timestamp for GIT_*_DATE env vars."""
+        """Format a pygit2 signature timestamp for git's date options."""
         offset_min = signature.offset
         sign = "+" if offset_min >= 0 else "-"
         hours = abs(offset_min) // 60
         mins = abs(offset_min) % 60
         return f"{signature.time} {sign}{hours:02d}{mins:02d}"
-
-    def _create_signed_commit_via_git(
-        self,
-        ref: str | None,
-        author: pygit2.Signature,
-        committer: pygit2.Signature,
-        message: str,
-        tree_oid: pygit2.Oid,
-        parents: list[pygit2.Oid],
-        gpg_key_id: str,
-    ) -> pygit2.Oid:
-        """Create a GPG-signed commit using git commit-tree -S."""
-        import os
-        import subprocess
-
-        repo_path = self._repo.path if self._repo.is_bare else self._repo.workdir
-        cmd = ["git", "-C", repo_path, "commit-tree", str(tree_oid)]
-        for parent in parents:
-            cmd.extend(["-p", str(parent)])
-        if gpg_key_id:
-            cmd.append(f"-S{gpg_key_id}")
-        else:
-            cmd.append("-S")
-        cmd.extend(["-m", message])
-
-        env = os.environ.copy()
-        env["GIT_AUTHOR_NAME"] = author.name
-        env["GIT_AUTHOR_EMAIL"] = author.email
-        env["GIT_AUTHOR_DATE"] = self._format_git_date(author)
-        env["GIT_COMMITTER_NAME"] = committer.name
-        env["GIT_COMMITTER_EMAIL"] = committer.email
-        env["GIT_COMMITTER_DATE"] = self._format_git_date(committer)
-
-        result = subprocess_env.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        if result.returncode != 0:
-            detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
-            raise CommitError(f"GPG signing failed: {detail}")
-
-        oid = pygit2.Oid(hex=result.stdout.strip())
-        if ref:
-            self._repo.references.create(ref, oid, force=True)
-
-        logger.debug("Created GPG-signed commit via git: {}", str(oid)[:8])
-        return oid
-
-    def _create_signed_commit(
-        self,
-        ref: str | None,
-        author: pygit2.Signature,
-        committer: pygit2.Signature,
-        message: str,
-        tree_oid: pygit2.Oid,
-        parents: list[pygit2.Oid],
-        gpg_key_id: str,
-    ) -> pygit2.Oid:
-        """Create a GPG-signed commit.
-
-        Args:
-            ref: Reference to update (e.g., "HEAD").
-            author: Commit author signature.
-            committer: Commit committer signature.
-            message: Commit message.
-            tree_oid: Tree OID.
-            parents: Parent commit OIDs.
-            gpg_key_id: GPG key ID or empty for default.
-
-        Returns:
-            The OID of the signed commit.
-
-        Raises:
-            CommitError: If GPG signing fails.
-        """
-        import subprocess
-
-        # Check if pygit2 supports commit signing directly
-        if hasattr(self._repo, "create_commit_with_signature"):
-            try:
-                # Create commit buffer
-                buf = self._repo.create_commit_string(
-                    author, committer, "UTF-8", message, tree_oid, parents
-                )
-
-                # Sign with GPG
-                cmd = ["gpg", "--status-fd=2", "--detach-sign", "--armor"]
-                if gpg_key_id:
-                    cmd.extend(["--local-user", gpg_key_id])
-
-                result = subprocess_env.run(
-                    cmd,
-                    input=buf.encode("utf-8") if isinstance(buf, str) else buf,
-                    capture_output=True,
-                    timeout=30,
-                )
-
-                if result.returncode != 0:
-                    raise CommitError(
-                        f"GPG signing failed: {result.stderr.decode()}"
-                    )
-
-                signature = result.stdout.decode("utf-8")
-
-                # Create signed commit
-                oid = self._repo.create_commit_with_signature(
-                    buf, signature, "gpggsig"
-                )
-
-                # Update ref if specified
-                if ref:
-                    self._repo.references.create(ref, oid, force=True)
-
-                logger.debug("Created GPG-signed commit: {}", str(oid)[:8])
-                return oid
-
-            except AttributeError:
-                # Fall through to git commit-tree approach
-                pass
-
-        logger.debug(
-            "Using git commit-tree for GPG signing "
-            "(create_commit_with_signature unavailable)"
-        )
-        return self._create_signed_commit_via_git(
-            ref, author, committer, message, tree_oid, parents, gpg_key_id
-        )

@@ -207,7 +207,7 @@ def test_cancel_download(qtbot, tmp_path, signer, monkeypatch):
     monkeypatch.setattr(uf, "download_verified_update", slow)
     m.dialog.install_button.click()
     qtbot.waitUntil(lambda: not m.dialog.busy, timeout=10000)
-    assert "cancelled" in m.dialog.status.text()
+    assert "canceled" in m.dialog.status.text()
     assert "old" in (install_dir / "gitmgr").read_text()
 
 

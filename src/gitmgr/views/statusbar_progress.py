@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -103,6 +103,6 @@ class StatusBarProgress(QWidget):
 
     def _on_cancel(self):
         """Cancel the current operation."""
-        self._message_label.setText("Cancelling...")
+        self._message_label.setText("Canceling...")
         self._cancel_btn.setEnabled(False)
         self.cancelled.emit()

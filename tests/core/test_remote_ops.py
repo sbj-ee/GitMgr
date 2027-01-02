@@ -18,7 +18,7 @@ def local_remote_pair(tmp_path):
     """
     # Create bare "remote" repository
     remote_path = str(tmp_path / "remote.git")
-    remote_repo = pygit2.init_repository(remote_path, bare=True)
+    pygit2.init_repository(remote_path, bare=True)
 
     # Create local repository
     local_path = str(tmp_path / "local")

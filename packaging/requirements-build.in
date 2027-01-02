@@ -1,0 +1,6 @@
+# Build tools for the release bundle; GitMgr's own dependencies come from
+# pyproject.toml. Locked in requirements-build.lock.
+pyinstaller>=6.0.0
+setuptools>=64
+setuptools-scm>=8
+wheel

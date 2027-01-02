@@ -53,6 +53,49 @@ class TestRenameFile:
         status = repo.status()
         assert "subdir/hello.txt" in status
 
+    @pytest.mark.parametrize(
+        "paths",
+        [
+            ("hello.txt", "linked/hello.txt"),
+            ("hello.txt", "linked/new/hello.txt"),
+            ("linked/outside.txt", "moved.txt"),
+            ("hello.txt", "../outside.txt"),
+        ],
+    )
+    def test_rename_refuses_paths_outside_working_tree(
+        self, temp_repo_with_files, tmp_path, paths
+    ):
+        root = Path(temp_repo_with_files)
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "outside.txt").write_text("original")
+        (root / "linked").symlink_to(outside, target_is_directory=True)
+        repo = pygit2.Repository(temp_repo_with_files)
+        engine = StagingEngine(repo)
+
+        with pytest.raises(StagingError, match="symbolic link|outside the repository"):
+            engine.rename_file(*paths)
+
+        assert (root / "hello.txt").exists()
+        assert sorted(p.name for p in outside.iterdir()) == ["outside.txt"]
+        assert (outside / "outside.txt").read_text() == "original"
+        assert not (tmp_path / "outside.txt").exists()
+        assert not (root / "moved.txt").exists()
+
+    def test_rename_moves_a_symlink_itself(self, temp_repo_with_files, tmp_path):
+        root = Path(temp_repo_with_files)
+        target = tmp_path / "target.txt"
+        target.write_text("original")
+        (root / "link").symlink_to(target)
+        engine = StagingEngine(pygit2.Repository(temp_repo_with_files))
+
+        engine.rename_file("link", "moved-link")
+
+        assert not (root / "link").is_symlink()
+        assert (root / "moved-link").is_symlink()
+        assert (root / "moved-link").readlink() == target
+        assert target.read_text() == "original"
+
 
 class TestDeleteFile:
     """Tests for deleting files."""

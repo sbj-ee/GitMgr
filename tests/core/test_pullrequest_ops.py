@@ -6,7 +6,6 @@ from unittest.mock import patch, MagicMock
 
 import pytest
 
-from gitmgr.core.datatypes import PullRequestInfo
 from gitmgr.core.exceptions import PullRequestError
 from gitmgr.core.pullrequest_ops import PullRequestEngine
 

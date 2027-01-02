@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.resources.gitmoji import GITMOJI
 from gitmgr.views.gitmoji_picker import GitmojiPicker

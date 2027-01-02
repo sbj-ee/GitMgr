@@ -15,12 +15,11 @@ import sys
 import time
 import traceback
 
-from loguru import logger
 
 
 def run_smoke_external_diff(app, mgr, repo_arg: str) -> int:
     from PySide6.QtCore import QThreadPool
-    from PySide6.QtWidgets import QApplication, QMessageBox
+    from PySide6.QtWidgets import QMessageBox
 
     from gitmgr.core.diff_engine import DiffEngine
     from gitmgr.utils.settings import SettingsManager

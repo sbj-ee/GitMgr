@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 from gitmgr.core import subprocess_env
 from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from loguru import logger
 

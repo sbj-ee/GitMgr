@@ -6,7 +6,7 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.branch_ops import BranchEngine
-from gitmgr.core.exceptions import BranchError, GitFlowError
+from gitmgr.core.exceptions import GitFlowError
 from gitmgr.core.merge_ops import MergeEngine
 
 

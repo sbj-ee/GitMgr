@@ -1,6 +1,5 @@
 """Background worker for refreshing file status."""
 
-from gitmgr.core.datatypes import FileEntry
 from gitmgr.core.repository import GitRepository
 from gitmgr.workers.base_worker import BaseWorker
 

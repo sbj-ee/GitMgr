@@ -13,7 +13,10 @@ fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
 
-python -m pip install -q -e ".[dev]"
+# Exact, hash-checked versions: this is what gets signed and released.
+# To update them, see the first lines of the lock file.
+python -m pip install -q --require-hashes -r packaging/requirements-build.lock
+python -m pip install -q --no-deps --no-build-isolation -e .
 
 VERSION="$(git describe --tags --always | sed 's/^v//')"
 ARCH="$(uname -m)"

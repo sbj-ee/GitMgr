@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from gitmgr.views.history_view import HistoryView
 
@@ -37,7 +36,7 @@ def test_create_branch_at_commit(tmp_path):
     repo.index.add("file.txt")
     repo.index.write()
     tree2 = repo.index.write_tree()
-    oid2 = repo.create_commit("refs/heads/main", sig, sig, "second", tree2, [oid1])
+    repo.create_commit("refs/heads/main", sig, sig, "second", tree2, [oid1])
 
     # Create branch at first commit
     engine = BranchEngine(repo)

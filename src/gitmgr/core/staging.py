@@ -17,6 +17,7 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import StagingError
+from gitmgr.core.git_cli import GitCommandError, run_git, worktree_path
 
 
 class StagingEngine:
@@ -33,16 +34,12 @@ class StagingEngine:
         """
         with self._lock:
             try:
-                workdir = self._repo.workdir
-                full_path = Path(workdir) / path
-                if full_path.exists():
-                    self._repo.index.add(path)
-                else:
-                    # File was deleted - remove from index
-                    self._repo.index.remove(path)
-                self._repo.index.write()
+                # git add, not index.add(): libgit2 skips clean filters, which
+                # would commit an LFS file's content instead of its pointer.
+                run_git(self._repo, ["add", "-A", "-f", "--", path])
+                self._repo.index.read()
                 logger.debug("Staged file: {}", path)
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError) as exc:
                 raise StagingError(f"Failed to stage {path}: {exc}") from exc
 
     def unstage_file(self, path: str) -> None:
@@ -65,7 +62,6 @@ class StagingEngine:
                         # Get the entry from HEAD's tree
                         tree_entry = head_commit.tree[path]
                         # File exists in HEAD - reset index to HEAD version
-                        blob = self._repo.get(tree_entry.id)
                         ientry = pygit2.IndexEntry(
                             path, tree_entry.id, tree_entry.filemode
                         )
@@ -87,10 +83,10 @@ class StagingEngine:
         """Stage all modified, new, and deleted files."""
         with self._lock:
             try:
-                self._repo.index.add_all()
-                self._repo.index.write()
+                run_git(self._repo, ["add", "-A"])
+                self._repo.index.read()
                 logger.debug("Staged all files")
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError) as exc:
                 raise StagingError(f"Failed to stage all: {exc}") from exc
 
     def unstage_all(self) -> None:
@@ -129,27 +125,28 @@ class StagingEngine:
                     return
                 if status & pygit2.GIT_STATUS_WT_NEW:
                     # Untracked file - delete it
-                    if full_path.exists():
+                    if os.path.lexists(full_path):
                         full_path.unlink()
                     logger.debug("Deleted untracked file: {}", path)
                     return
 
-                # Try to restore from index first, then from HEAD
-                try:
-                    entry = self._repo.index[path]
-                    blob = self._repo.get(entry.id)
-                    full_path.write_bytes(blob.data)
-                except (KeyError, pygit2.GitError):
-                    if not self._repo.head_is_unborn:
-                        head_tree = self._repo.head.peel(pygit2.Tree)
-                        try:
-                            tree_entry = head_tree[path]
-                            blob = self._repo.get(tree_entry.id)
-                            full_path.write_bytes(blob.data)
-                        except KeyError:
-                            pass
+                # Restore from the index, or from HEAD if the file isn't there
+                # (staged deletion, conflict). git applies smudge filters and
+                # replaces symlinks instead of writing through them.
+                self._repo.index.read()
+                if path in self._repo.index:
+                    run_git(self._repo, ["restore", "--worktree", "--", path])
+                elif not self._repo.head_is_unborn:
+                    try:
+                        self._repo.head.peel(pygit2.Tree)[path]
+                    except KeyError:
+                        return
+                    run_git(
+                        self._repo,
+                        ["restore", "--source=HEAD", "--worktree", "--", path],
+                    )
                 logger.debug("Discarded changes: {}", path)
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError) as exc:
                 raise StagingError(
                     f"Failed to discard {path}: {exc}"
                 ) from exc
@@ -179,6 +176,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_single_hunk_patch(patch, hunk_index)
                 parsed = pygit2.Diff.parse_diff(filtered)
                 self._repo.apply(parsed, location=pygit2.GIT_APPLY_LOCATION_INDEX)
@@ -221,6 +219,7 @@ class StagingEngine:
                     )
 
                 # Build a reversed patch to undo the staged hunk
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_hunk_patch(patch, hunk_index)
                 parsed = pygit2.Diff.parse_diff(filtered)
                 self._repo.apply(
@@ -263,6 +262,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_filtered_hunk_patch(
                     patch, hunk_index, line_indices
                 )
@@ -315,6 +315,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_filtered_hunk_patch(
                     patch, hunk_index, line_indices
                 )
@@ -359,6 +360,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 reversed_patch = self._build_reversed_hunk_patch(
                     patch, hunk_index
                 )
@@ -403,6 +405,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_filtered_hunk_patch(
                     patch, hunk_index, line_indices
                 )
@@ -420,6 +423,15 @@ class StagingEngine:
                     f"Failed to discard lines of hunk {hunk_index} of "
                     f"{path}: {exc}"
                 ) from exc
+
+    def _require_unfiltered(self, path: str) -> None:
+        """Refuse partial staging where it would store unfiltered content."""
+        name = self._repo.get_attr(path, "filter")
+        if isinstance(name, str):
+            raise StagingError(
+                f"{path} uses the '{name}' filter, so it can only be staged, "
+                "unstaged or discarded as a whole file"
+            )
 
     def _find_patch_for_path(
         self, diff: pygit2.Diff, path: str
@@ -643,9 +655,13 @@ class StagingEngine:
     def rename_file(self, old_path: str, new_path: str) -> None:
         """Rename a file in workdir and update index."""
         with self._lock:
-            workdir = self._repo.workdir
-            old_full = os.path.join(workdir, old_path)
-            new_full = os.path.join(workdir, new_path)
+            try:
+                # The final component may itself be a symlink: moving the
+                # link does not follow it. Parent folders must not be links.
+                old_full = str(worktree_path(self._repo, old_path))
+                new_full = str(worktree_path(self._repo, new_path))
+            except GitCommandError as exc:
+                raise StagingError(f"Failed to rename {old_path}: {exc}") from exc
             if not os.path.exists(old_full):
                 raise StagingError(f"File not found: {old_path}")
             os.makedirs(os.path.dirname(new_full), exist_ok=True)
@@ -655,8 +671,12 @@ class StagingEngine:
                 self._repo.index.remove(old_path)
             except (KeyError, OSError):
                 pass
-            self._repo.index.add(new_path)
             self._repo.index.write()
+            try:
+                run_git(self._repo, ["add", "-f", "--", new_path])
+            except GitCommandError as exc:
+                raise StagingError(f"Failed to stage {new_path}: {exc}") from exc
+            self._repo.index.read()
             logger.debug("Renamed {} -> {}", old_path, new_path)
 
     def delete_file(self, path: str) -> None:
@@ -684,6 +704,8 @@ class StagingEngine:
             self._repo.index.write()
             if add_to_gitignore:
                 gitignore = os.path.join(self._repo.workdir, ".gitignore")
+                if os.path.islink(gitignore):
+                    raise StagingError(".gitignore is a symbolic link")
                 with open(gitignore, "a") as f:
                     f.write(f"\n{path}\n")
             logger.debug("Untracked {}", path)
@@ -694,28 +716,15 @@ class StagingEngine:
             commit = self._repo.get(commit_oid)
             if commit is None:
                 raise StagingError(f"Commit not found: {commit_oid}")
-            tree = commit.peel(pygit2.Tree)
-            # Walk path components manually
-            parts = path.split("/")
-            current = tree
-            for part in parts[:-1]:
-                try:
-                    entry = current[part]
-                except KeyError:
-                    raise StagingError(f"Path not found in commit: {path}")
-                current = self._repo.get(entry.id)
             try:
-                blob_entry = current[parts[-1]]
+                commit.peel(pygit2.Tree)[path]
             except KeyError:
                 raise StagingError(f"File not found in commit: {path}")
-            blob = self._repo.get(blob_entry.id)
-            # Write to workdir
-            full_path = os.path.join(self._repo.workdir, path)
-            os.makedirs(os.path.dirname(full_path), exist_ok=True)
-            with open(full_path, "wb") as f:
-                f.write(blob.data)
-            # Update index
+            # git replaces a symlink at (or above) the path; writing the blob
+            # ourselves would follow it and could overwrite files anywhere.
+            try:
+                run_git(self._repo, ["checkout", str(commit.id), "--", path])
+            except GitCommandError as exc:
+                raise StagingError(f"Failed to check out {path}: {exc}") from exc
             self._repo.index.read()
-            self._repo.index.add(path)
-            self._repo.index.write()
             logger.debug("Checked out {} from commit {}", path, commit_oid[:8])

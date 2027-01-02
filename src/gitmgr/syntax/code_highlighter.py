@@ -9,7 +9,7 @@ from loguru import logger
 try:
     from pygments import highlight as _highlight
     from pygments.formatters import HtmlFormatter
-    from pygments.lexers import get_lexer_for_filename, TextLexer
+    from pygments.lexers import get_lexer_for_filename
     from pygments.util import ClassNotFound
 
     HAS_PYGMENTS = True

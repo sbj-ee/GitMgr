@@ -93,6 +93,6 @@ class ProgressDialog(QDialog):
     def _on_cancel(self):
         """Cancel the operation."""
         self._cancelled = True
-        self._message_label.setText("Cancelling...")
+        self._message_label.setText("Canceling...")
         self._cancel_btn.setEnabled(False)
         self.reject()

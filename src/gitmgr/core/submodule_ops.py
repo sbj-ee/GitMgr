@@ -6,7 +6,6 @@ Lists and updates Git submodules within a repository.
 from __future__ import annotations
 
 import os
-import subprocess
 from gitmgr.core import subprocess_env
 import threading
 
@@ -88,7 +87,7 @@ class SubmoduleEngine:
         cmd = ["git", "submodule", "deinit"]
         if force:
             cmd.append("-f")
-        cmd.append(name)
+        cmd.extend(["--", name])
         result = subprocess_env.run(
             cmd, cwd=self._repo.workdir,
             capture_output=True, text=True, timeout=60,
@@ -116,7 +115,7 @@ class SubmoduleEngine:
             if init:
                 cmd.append("--init")
             cmd.append("--recursive")
-            cmd.append(name)
+            cmd.extend(["--", name])
             result = subprocess_env.run(
                 cmd, cwd=self._repo.workdir,
                 capture_output=True, text=True, timeout=120,

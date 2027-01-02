@@ -7,13 +7,15 @@ supporting pick, squash, fixup, drop, and reorder operations.
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, auto
 
 import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import RebaseError
+from gitmgr.core.git_cli import GitCommandError, move_head, reset_merge
+from gitmgr.core.pygit2_compat import REPOSITORY_STATE_NONE
 
 
 class RebaseAction(Enum):
@@ -129,7 +131,6 @@ class RebaseEngine:
                 if not steps:
                     raise RebaseError("No steps in rebase plan")
 
-                head = self._repo.head.peel(pygit2.Commit)
                 sig = self._repo.default_signature
 
                 # Determine the onto commit
@@ -219,11 +220,14 @@ class RebaseEngine:
                         )
 
                 # Update HEAD to point to the result
-                self._repo.head.set_target(current_oid)
-                self._repo.checkout_head(
-                    strategy=pygit2.GIT_CHECKOUT_FORCE
-                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-                )
+                try:
+                    move_head(self._repo, current_oid)
+                except GitCommandError as exc:
+                    raise RebaseError(
+                        "Your uncommitted changes would be overwritten, so "
+                        "nothing was changed. Commit or stash them, then rebase "
+                        f"again.\n\n{exc}"
+                    ) from exc
 
                 logger.info("Rebase completed: {}", str(current_oid)[:8])
                 return str(current_oid)
@@ -259,11 +263,10 @@ class RebaseEngine:
         """
         with self._lock:
             try:
-                self._repo.state_cleanup()
-                self._repo.checkout_head(
-                    strategy=pygit2.GIT_CHECKOUT_FORCE
-                    | pygit2.GIT_CHECKOUT_RECREATE_MISSING,
-                )
+                # execute_rebase() changes nothing until it has succeeded, so
+                # with no operation in progress there is nothing to undo.
+                if self._repo.state() != REPOSITORY_STATE_NONE:
+                    reset_merge(self._repo)
                 logger.info("Rebase aborted")
-            except pygit2.GitError as exc:
+            except (GitCommandError, pygit2.GitError) as exc:
                 raise RebaseError(f"Rebase abort failed: {exc}") from exc

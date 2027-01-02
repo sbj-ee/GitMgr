@@ -75,6 +75,24 @@ class TestFilters:
         with pytest.raises(StagingError, match="whole file"):
             engine.stage_hunk("a.bin", 0)
 
+    @pytest.mark.parametrize(
+        "operation", ["unstage_hunk", "unstage_lines", "discard_hunk", "discard_lines"]
+    )
+    def test_partial_unstage_and_discard_are_refused(self, filtered, operation):
+        repo, engine = filtered
+        if operation.startswith("unstage"):
+            engine.stage_file("a.bin")
+        before_index = git(repo, "ls-files", "--stage")
+        before_content = git(repo, "show", ":a.bin")
+
+        with pytest.raises(StagingError, match="whole file"):
+            args = ("a.bin", 0, {0}) if operation.endswith("lines") else ("a.bin", 0)
+            getattr(engine, operation)(*args)
+
+        assert git(repo, "ls-files", "--stage") == before_index
+        assert git(repo, "show", ":a.bin") == before_content
+        assert (repo / "a.bin").read_text() == "changed\n"
+
     def test_fast_forward(self, filtered):
         repo, _ = filtered
         git(repo, "checkout", "-q", "-b", "topic")

@@ -50,7 +50,7 @@ class UpdateError(Exception):
 
 class Cancelled(UpdateError):
     def __init__(self):
-        super().__init__("The download was cancelled.")
+        super().__init__("The download was canceled.")
 
 
 class Transport(Protocol):

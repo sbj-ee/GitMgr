@@ -11,10 +11,12 @@ from PySide6.QtCore import QSettings
 def isolated_user_config(tmp_path_factory, monkeypatch):
     """Keep tests away from the developer's own GitMgr and git settings.
 
-    (Qt ignores setPath() for the native format on macOS, so GitMgr's
-    settings are only isolated on Linux.)
+    Qt ignores setPath() for the native format on macOS, so use INI files
+    on every platform.
     """
     config = tmp_path_factory.mktemp("config")
+    previous_format = QSettings.defaultFormat()
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
         QSettings.setPath(fmt, QSettings.Scope.UserScope, str(config))
     gitconfig = config / "gitconfig"
@@ -23,6 +25,10 @@ def isolated_user_config(tmp_path_factory, monkeypatch):
         "[init]\n\tdefaultBranch = main\n"
     )
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
+    try:
+        yield
+    finally:
+        QSettings.setDefaultFormat(previous_format)
 
 
 @pytest.fixture

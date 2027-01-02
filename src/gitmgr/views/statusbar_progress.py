@@ -103,6 +103,6 @@ class StatusBarProgress(QWidget):
 
     def _on_cancel(self):
         """Cancel the current operation."""
-        self._message_label.setText("Cancelling...")
+        self._message_label.setText("Canceling...")
         self._cancel_btn.setEnabled(False)
         self.cancelled.emit()

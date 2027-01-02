@@ -203,7 +203,7 @@ class UpdateManager(QObject):
 
     def _cancel_install(self):
         if self._install_worker is not None:
-            # Reported back through error() as "The download was cancelled."
+            # Reported back through error() as "The download was canceled."
             self._install_worker.cancel()
 
     def _cleanup_download(self):

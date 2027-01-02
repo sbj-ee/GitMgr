@@ -17,7 +17,7 @@ import pygit2
 from loguru import logger
 
 from gitmgr.core.exceptions import StagingError
-from gitmgr.core.git_cli import GitCommandError, run_git
+from gitmgr.core.git_cli import GitCommandError, run_git, worktree_path
 
 
 class StagingEngine:
@@ -219,6 +219,7 @@ class StagingEngine:
                     )
 
                 # Build a reversed patch to undo the staged hunk
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_hunk_patch(patch, hunk_index)
                 parsed = pygit2.Diff.parse_diff(filtered)
                 self._repo.apply(
@@ -314,6 +315,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_filtered_hunk_patch(
                     patch, hunk_index, line_indices
                 )
@@ -358,6 +360,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 reversed_patch = self._build_reversed_hunk_patch(
                     patch, hunk_index
                 )
@@ -402,6 +405,7 @@ class StagingEngine:
                         f"Hunk index {hunk_index} out of range for {path}"
                     )
 
+                self._require_unfiltered(path)
                 filtered = self._build_reversed_filtered_hunk_patch(
                     patch, hunk_index, line_indices
                 )
@@ -425,7 +429,8 @@ class StagingEngine:
         name = self._repo.get_attr(path, "filter")
         if isinstance(name, str):
             raise StagingError(
-                f"{path} uses the '{name}' filter, so it can only be staged as a whole file"
+                f"{path} uses the '{name}' filter, so it can only be staged, "
+                "unstaged or discarded as a whole file"
             )
 
     def _find_patch_for_path(
@@ -650,9 +655,13 @@ class StagingEngine:
     def rename_file(self, old_path: str, new_path: str) -> None:
         """Rename a file in workdir and update index."""
         with self._lock:
-            workdir = self._repo.workdir
-            old_full = os.path.join(workdir, old_path)
-            new_full = os.path.join(workdir, new_path)
+            try:
+                # The final component may itself be a symlink: moving the
+                # link does not follow it. Parent folders must not be links.
+                old_full = str(worktree_path(self._repo, old_path))
+                new_full = str(worktree_path(self._repo, new_path))
+            except GitCommandError as exc:
+                raise StagingError(f"Failed to rename {old_path}: {exc}") from exc
             if not os.path.exists(old_full):
                 raise StagingError(f"File not found: {old_path}")
             os.makedirs(os.path.dirname(new_full), exist_ok=True)
